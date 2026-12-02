@@ -132,8 +132,11 @@ def build(main: Breeder, sel: dict, seeds: list[dict], null: dict | None, meta: 
                               "paper trade it before trusting it." if v["reached"] else
                               f"YOUR BAR, {bar}: NOT MET. On the holdout the champion won "
                               f"{_pct(h.get('win_rate'))} of {h.get('trades', 0)} trades"
-                              f"{'' if h.get('exp_r', 0) > 0 else ' and lost money'}. "
-                              "Nothing is loosened to make it pass."))
+                              f"{'' if h.get('exp_r', 0) > 0 else ' and lost money'}"
+                              + (f", but {h.get('trades', 0)} trades is fewer than the {main.min_hold} needed to count"
+                                 if h.get("trades", 0) < main.min_hold and h.get("win_rate", 0) >= main.opts.target_win_rate
+                                 and h.get("exp_r", 0) > 0 else "")
+                              + ". Nothing is loosened to make it pass."))
     ckm = meta.get("checkpoint")
     if ckm and ckm.get("continued"):
         g0, g1 = ckm["gen_offset"], ckm["gen_offset"] + main.opts.generations
