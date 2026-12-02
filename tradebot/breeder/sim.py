@@ -11,7 +11,12 @@ Fill rules (conservative, same spirit as the stock backtester):
 - If a bar touches both stop and target, the stop counts. On the bar a stop
   order fills, only the stop is checked (we can't know the order inside it).
 - Breakeven, trailing and time stops update on bar closes.
-- Everything is flat before the session ends. One contract per trade.
+- Everything is flat before the session ends. One contract per trade, unless
+  `risk_usd` is given (the $10k-account lab): then each trade buys as many
+  whole contracts as fit inside that dollar risk, counting the stop distance
+  plus commission plus slippage on the stop (so a normal stop-out costs at
+  most risk_usd; a gap through the stop can cost more), at most MAX_QTY. A
+  setup where even ONE contract would risk more than risk_usd is skipped.
 - Every trade pays the round-trip commission. A trade is a WIN only if its
   P&L after all costs is above zero (a breakeven exit is a small loss).
 """
@@ -37,8 +42,9 @@ class Trade:
     stop: float
     target: float
     reason: str  # stop | breakeven | trail | target | time | flatten
-    pnl: float  # dollars per contract, after costs
-    r: float  # pnl / initial risk in dollars
+    pnl: float  # dollars after costs, for all `qty` contracts
+    r: float  # pnl / initial risk in dollars (with risk_usd: pnl / risk_usd, so 1R = $100)
+    qty: int = 1
 
     def to_row(self) -> dict:
         return {"symbol": self.symbol, "day": self.day, "dir": "long" if self.direction > 0 else "short",
@@ -70,7 +76,18 @@ def _rt(x: float, tick: float) -> float:
     return round(round(x / tick) * tick, 10)
 
 
-def simulate_session(g: dict, s: Session, slip_ticks: float = 1.0) -> list[Trade]:
+MAX_QTY = 20  # contracts per trade in the sized lab, so a hair-thin stop can't buy a mountain
+
+
+def size(risk_per_contract: float, risk_usd: float) -> int:
+    """Whole contracts whose stop risk fits inside risk_usd (0 = skip the trade)."""
+    if risk_per_contract <= 0:
+        return 0
+    return min(MAX_QTY, int(risk_usd // risk_per_contract + 1e-9))
+
+
+def simulate_session(g: dict, s: Session, slip_ticks: float = 1.0, risk_usd: float | None = None,
+                     skips: dict | None = None) -> list[Trade]:
     spec = CONTRACTS[s.symbol]
     _prep(s)
     tick, mult = spec.tick, spec.multiplier
@@ -112,14 +129,14 @@ def simulate_session(g: dict, s: Session, slip_ticks: float = 1.0) -> list[Trade
     def close(i: int, price: float, reason: str, at_t: int) -> None:
         nonlocal pos
         p = pos
-        d = p["d"]
-        pnl = d * (price - p["entry"]) * mult - spec.commission_rt
-        risk_dollars = p["risk"] * mult
+        d, q = p["d"], p["qty"]
+        pnl = q * (d * (price - p["entry"]) * mult - spec.commission_rt)
+        risk_dollars = risk_usd if risk_usd else p["risk"] * mult
         if reason == "stop":
             if (d > 0 and p["stop"] > p["stop0"]) or (d < 0 and p["stop"] < p["stop0"]):
                 reason = "breakeven" if p.get("be") and abs(p["stop"] - p["entry"]) < tick / 2 else "trail"
         trades.append(Trade(s.symbol, s.day.isoformat(), d, p["t"], at_t, p["entry"], price, p["stop0"],
-                            p["target"], reason, pnl, pnl / risk_dollars if risk_dollars else 0.0))
+                            p["target"], reason, pnl, pnl / risk_dollars if risk_dollars else 0.0, q))
         pos = None
 
     def open_pos(i: int, d: int, fill: float, stop: float | None, target: float | None) -> bool:
@@ -135,8 +152,15 @@ def simulate_session(g: dict, s: Session, slip_ticks: float = 1.0) -> list[Trade
         target = _rt(target, tick)
         if d * (target - fill) < tick:
             return False
+        qty = 1
+        if risk_usd:
+            qty = size(risk * mult + spec.commission_rt + slip * mult, risk_usd)
+            if qty < 1:  # one contract would risk more than the budget: no trade
+                if skips is not None:
+                    skips[s.symbol] = skips.get(s.symbol, 0) + 1
+                return False
         pos = {"d": d, "entry": fill, "stop": stop, "stop0": stop, "risk": risk, "target": target,
-               "i": i, "t": t[i], "be": False}
+               "i": i, "t": t[i], "be": False, "qty": qty}
         trades_today += 1
         return True
 
@@ -230,12 +254,13 @@ def simulate_session(g: dict, s: Session, slip_ticks: float = 1.0) -> list[Trade
     return trades
 
 
-def run(g: dict, data: dict[str, list[Session]], days: set | None = None, slip_ticks: float = 1.0) -> list[Trade]:
+def run(g: dict, data: dict[str, list[Session]], days: set | None = None, slip_ticks: float = 1.0,
+        risk_usd: float | None = None, skips: dict | None = None) -> list[Trade]:
     out: list[Trade] = []
     for sym in g["symbols"]:
         for s in data.get(sym, ()):
             if days is None or s.day in days:
-                out.extend(simulate_session(g, s, slip_ticks))
+                out.extend(simulate_session(g, s, slip_ticks, risk_usd, skips))
     out.sort(key=lambda x: (x.day, x.entry_t, x.symbol))
     return out
 
@@ -254,7 +279,7 @@ def metrics(trades: list[Trade]) -> dict:
     n = len(trades)
     if n == 0:
         return {"trades": 0, "wins": 0, "win_rate": 0.0, "exp_r": 0.0, "exp_usd": 0.0, "pf": 0.0,
-                "total_usd": 0.0, "total_r": 0.0, "max_dd_r": 0.0, "avg_win_r": 0.0, "avg_loss_r": 0.0,
+                "total_usd": 0.0, "total_r": 0.0, "max_dd_r": 0.0, "max_dd_usd": 0.0, "avg_win_r": 0.0, "avg_loss_r": 0.0,
                 "days_traded": 0, "exits": {}}
     wins = [x for x in trades if x.pnl > 0]
     losses = [x for x in trades if x.pnl <= 0]
@@ -265,6 +290,11 @@ def metrics(trades: list[Trade]) -> dict:
         eq += x.r
         peak = max(peak, eq)
         dd = max(dd, peak - eq)
+    eq_u = peak_u = dd_u = 0.0
+    for x in trades:
+        eq_u += x.pnl
+        peak_u = max(peak_u, eq_u)
+        dd_u = max(dd_u, peak_u - eq_u)
     exits: dict[str, int] = {}
     for x in trades:
         exits[x.reason] = exits.get(x.reason, 0) + 1
@@ -272,7 +302,7 @@ def metrics(trades: list[Trade]) -> dict:
         "trades": n, "wins": len(wins), "win_rate": len(wins) / n,
         "exp_r": sum(x.r for x in trades) / n, "exp_usd": sum(x.pnl for x in trades) / n,
         "pf": (gw / gl) if gl > 0 else (99.0 if gw > 0 else 0.0),
-        "total_usd": sum(x.pnl for x in trades), "total_r": sum(x.r for x in trades), "max_dd_r": dd,
+        "total_usd": sum(x.pnl for x in trades), "total_r": sum(x.r for x in trades), "max_dd_r": dd, "max_dd_usd": dd_u,
         "avg_win_r": gw / len(wins) if wins else 0.0, "avg_loss_r": -gl / len(losses) if losses else 0.0,
         "days_traded": len({x.day for x in trades}), "exits": exits,
     }

@@ -58,6 +58,8 @@ class BreedOptions:
     finalists: int = 30
     slip_ticks: float = 1.0
     target_win_rate: float = 0.60
+    risk_usd: float | None = None  # $10k lab: dollars risked per trade (sized in whole contracts); None = 1 contract
+    account: float | None = None  # $10k lab: starting balance, for the report only (no compounding)
 
 
 def passes(m: dict, min_trades: int, strict: bool = False) -> bool:
@@ -75,8 +77,9 @@ def fitness(m: dict, min_trades: int, strict: bool = False) -> float:
     return round(wilson_low(m["wins"], n) + 0.3 * math.tanh(2 * m["exp_r"]), 5)
 
 
-def _slim(m: dict) -> dict:
-    return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in m.items() if k in KEEP}
+def _slim(m: dict, sized: bool = False) -> dict:
+    keep = KEEP + ("max_dd_usd",) if sized else KEEP
+    return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in m.items() if k in keep}
 
 
 class Breeder:
@@ -102,8 +105,14 @@ class Breeder:
         self._n = 0
 
     # ------------------------------------------------------------------
+    def _run(self, g: dict, days: set, slip_mult: float = 1.0, skips: dict | None = None):
+        return run(g, self.data, days, self.opts.slip_ticks * slip_mult, self.opts.risk_usd, skips)
+
+    def _slim(self, m: dict) -> dict:
+        return _slim(m, bool(self.opts.risk_usd))
+
     def _score(self, g: dict, days: set) -> dict:
-        return metrics(run(g, self.data, days, self.opts.slip_ticks))
+        return metrics(self._run(g, days))
 
     def _new_bot(self, g: dict, gen: int, parents: list[str], how: str, mutations: list[str]) -> str | None:
         k = gm.key(g)
@@ -111,7 +120,7 @@ class Breeder:
             return None
         self._n += 1
         bid = f"G{gen}-{self._n}"
-        tr = run(g, self.data, self.train, self.opts.slip_ticks)
+        tr = self._run(g, self.train)
         m = metrics(tr)
         # Consistency: the bot must pass in BOTH halves of the train days, and
         # its fitness is the worse half. One lucky week can't carry it.
@@ -122,7 +131,7 @@ class Breeder:
         ok = passes(m, self.opts.min_trades, True) and passes(ma, half, True) and passes(mb, half, True)
         self.bots[bid] = {
             "id": bid, "gen": gen, "parents": parents, "how": how, "mutations": mutations,
-            "family": g["family"], "genes": g, "about": gm.describe(g), "train": _slim(m),
+            "family": g["family"], "genes": g, "about": gm.describe(g), "train": self._slim(m),
             "fitness": fit if ok else min(fit, fitness(m, self.opts.min_trades, True)), "passes": ok,
             "alive_until": gen, "children": 0, "elite_gens": [],
             "eq": curve(tr, self.train_sorted),  # cumulative R at each train day's close (for the arena replay)
@@ -226,32 +235,43 @@ class Breeder:
         if not finalists:  # nothing passed: still report the best tries
             finalists = sorted(self.bots.values(), key=lambda b: b["fitness"], reverse=True)[:10]
         for b in finalists:
-            tv = run(b["genes"], self.data, self.val, o.slip_ticks)
+            tv = self._run(b["genes"], self.val)
             b["eq_val"] = curve(tv, self.val_sorted)
             mv = metrics(tv)
-            b["validate"] = _slim(mv)
+            b["validate"] = self._slim(mv)
             b["val_fitness"] = fitness(mv, self.min_val)
             b["val_passes"] = passes(mv, self.min_val)
             b["finalist"] = True
         champ = max(finalists, key=lambda b: (b["val_passes"], b["val_fitness"]))
         for b in finalists:  # shown for context, NOT used to pick the champion
-            th = run(b["genes"], self.data, self.hold, o.slip_ticks)
+            th = self._run(b["genes"], self.hold)
             b["eq_hold"] = curve(th, self.hold_sorted)
-            b["holdout"] = _slim(metrics(th))
+            b["holdout"] = self._slim(metrics(th))
         champ["champion"] = True
         # Stress test: the same holdout with double slippage (2 ticks a fill).
-        champ["holdout_2tick"] = _slim(metrics(run(champ["genes"], self.data, self.hold, o.slip_ticks * 2)))
+        champ["holdout_2tick"] = self._slim(metrics(self._run(champ["genes"], self.hold, 2.0)))
         lineage = self.lineage(champ["id"])
         for bid in lineage:
             self.bots[bid]["on_champion_line"] = True
         for b in self.bots.values():
             if b["how"] == "textbook":
                 for split, days in (("validate", self.val), ("holdout", self.hold)):
-                    b.setdefault(split, _slim(self._score(b["genes"], days)))
-        trades = {name: [t.to_row() for t in run(champ["genes"], self.data, days, o.slip_ticks)]
-                  for name, days in (("train", self.train), ("validate", self.val), ("holdout", self.hold))}
-        return {"champion": champ["id"], "finalists": [b["id"] for b in finalists],
-                "lineage": lineage, "champion_trades": trades}
+                    b.setdefault(split, self._slim(self._score(b["genes"], days)))
+        trades, skipped = {}, {}
+        for name, days in (("train", self.train), ("validate", self.val), ("holdout", self.hold)):
+            sk: dict = {}
+            rows = []
+            for t in self._run(champ["genes"], days, skips=sk):
+                row = t.to_row()
+                if o.risk_usd:
+                    row["qty"] = t.qty
+                rows.append(row)
+            trades[name], skipped[name] = rows, sk
+        out = {"champion": champ["id"], "finalists": [b["id"] for b in finalists],
+               "lineage": lineage, "champion_trades": trades}
+        if o.risk_usd:  # setups the champion saw but couldn't take: one contract risked more than the budget
+            out["champion_skipped"] = skipped
+        return out
 
     def lineage(self, bid: str) -> list[str]:
         seen, stack = [], [bid]

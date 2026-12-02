@@ -1,0 +1,87 @@
+name: Breed $10k account
+
+# The $10k-account version of the bot breeder: same breeder, but every bot
+# starts with $10,000 and risks $100 a trade, sized in whole contracts.
+# Rules only: no API keys, no Claude calls, no orders. The first lab (Breed
+# workflow, docs/breeder/) is untouched; this one saves to docs/breeder-10k/.
+on:
+  workflow_dispatch:
+    inputs:
+      generations:
+        description: "Generations per run"
+        default: "50"
+      population:
+        description: "Bots per generation"
+        default: "100"
+      seeds:
+        description: "Independent breeding runs (champion picked on validate days)"
+        default: "3"
+      interval:
+        description: "Bar size in minutes: 5 (~60 days of data) or 1 (~30 days)"
+        default: "5"
+  push:
+    branches: [claude/project-thread-popur6]
+    paths:
+      - "tradebot/breeder/**"
+      - ".github/workflows/breed-10k.yml"
+
+permissions:
+  contents: write  # to save the latest run under docs/breeder-10k/
+
+jobs:
+  breed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Tests
+        run: python -m pytest -q
+      - name: Breed with a $10k account (Yahoo futures data)
+        env:
+          GENS: ${{ inputs.generations || '50' }}
+          POP: ${{ inputs.population || '100' }}
+          SEEDS: ${{ inputs.seeds || '3' }}
+          INTERVAL: ${{ inputs.interval || '5' }}
+          ACCOUNT: ${{ inputs.account || '10000' }}
+          RISK: ${{ inputs.risk || '100' }}
+        run: |
+          set -o pipefail
+          python -m tradebot breed --source yahoo --interval "$INTERVAL" --generations "$GENS" \
+            --population "$POP" --seeds "$SEEDS" --account "$ACCOUNT" --risk "$RISK" \
+            --out breeder_runs_10k 2> >(tee breed.log >&2)
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            cat breeder_runs_10k/summary.md 2>/dev/null || echo "## Breed: no summary (see log)"
+            echo '<details><summary>log</summary>'
+            echo
+            echo '```'
+            tail -n 80 breed.log 2>/dev/null
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the run to docs/breeder-10k
+        if: success()
+        continue-on-error: true
+        run: |
+          mkdir -p docs/breeder-10k
+          cp breeder_runs_10k/latest.json breeder_runs_10k/summary.md breeder_runs_10k/tree.html docs/breeder-10k/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/breeder-10k
+          git commit -m "Breeder \$10k run $(date -u +%Y-%m-%dT%H:%MZ) [skip ci]" || exit 0
+          git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: breeder-run-10k
+          path: |
+            breeder_runs_10k/
+            breed.log
+          if-no-files-found: warn

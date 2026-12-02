@@ -9,6 +9,21 @@ from .contracts import UNIVERSE
 from .data import fetch_yahoo, shuffled, synthetic
 from .evolve import Breeder, BreedOptions
 from .report import build, save
+from .sim import MAX_QTY
+
+def account_warnings(account: float, risk: float) -> list[str]:
+    return [
+        f"Account: every bot starts with ${account:,.0f} and risks ${risk:,.0f} a trade (1R = ${risk:,.0f}). "
+        f"Each trade buys as many whole contracts as fit so that a stop-out, including commission and one tick of "
+        f"slippage, costs at most ${risk:,.0f} (max {MAX_QTY} contracts). Setups where even one contract risks more are "
+        "skipped, so some bots trade less here than in the first lab.",
+        "No compounding: the risk stays the same dollar amount however the balance moves. Every split (train, "
+        f"validate, holdout) starts again from ${account:,.0f}, so the holdout balance is the honest one.",
+        "Several instruments can be in a trade at once, each risking the full amount: on a bad day the account can "
+        f"lose a few times ${risk:,.0f}. Margin is not modelled; {MAX_QTY} micro contracts need a broker with low day-trade margins.",
+        "A stop that the price gaps through fills at the open, so a single loss can be bigger than the risk amount.",
+    ]
+
 
 WARNINGS = [
     "Free data is short: Yahoo keeps 5-minute bars for ~60 days (about 40 sessions) and 1-minute bars for ~30 days. "
@@ -35,6 +50,10 @@ def add_parser(sub) -> None:
     p.add_argument("--min-trades", type=int, default=30, help="trades needed on TRAIN to count as passing")
     p.add_argument("--target", type=float, default=0.60, help="win rate goal")
     p.add_argument("--no-null", action="store_true", help="skip the luck test on scrambled prices")
+    p.add_argument("--account", type=float, default=None,
+                   help="$10k lab: starting balance in dollars (needs --risk). Results are shown as an account.")
+    p.add_argument("--risk", type=float, default=None,
+                   help="$10k lab: dollars risked per trade; trades are sized in whole contracts to fit (1R = this)")
     p.add_argument("--cache", default="backtest_cache/futures")
     p.add_argument("--out", default="breeder_runs")
 
@@ -57,8 +76,10 @@ def run_breed(args) -> None:
         sys.exit("No futures data came back. See the log above.")
     days = sorted({s.day for ss in data.values() for s in ss})
     say(f"{len(days)} sessions {days[0]} → {days[-1]} on {', '.join(data)}")
+    if (args.account is None) != (args.risk is None):
+        sys.exit("--account and --risk go together (for example --account 10000 --risk 100)")
     opts = BreedOptions(population=args.population, generations=args.generations, min_trades=args.min_trades,
-                        target_win_rate=args.target)
+                        target_win_rate=args.target, risk_usd=args.risk, account=args.account)
     runs = []
     for k in range(args.seeds):
         say(f"--- breeding run {k + 1}/{args.seeds} (seed {k + 1}) ---")
@@ -76,10 +97,15 @@ def run_breed(args) -> None:
         best_wr = max((x["train"]["win_rate"] for x in nb.bots.values() if x["passes"]), default=None)
         null = {"champion": _summ(nb, nsel, 1), "best_train_win_rate": best_wr,
                 "passing_bots": sum(1 for x in nb.bots.values() if x["passes"]), "bots": len(nb.bots)}
+    warns = WARNINGS
+    if args.risk:
+        warns = account_warnings(args.account, args.risk) + [w for w in WARNINGS if not w.startswith("Each instrument")]
     meta = {"source": args.source, "interval": args.interval, "symbols": list(data),
             "sessions": len(days), "first_day": days[0].isoformat(), "last_day": days[-1].isoformat(),
-            "warnings": WARNINGS + (["SYNTHETIC DATA: made-up prices. Says nothing about real markets."]
-                                    if args.source == "synthetic" else [])}
+            "warnings": warns + (["SYNTHETIC DATA: made-up prices. Says nothing about real markets."]
+                                 if args.source == "synthetic" else [])}
+    if args.risk:
+        meta["account"] = {"start": args.account, "risk": args.risk, "max_qty": MAX_QTY}
     rep = build(main, sel, [r[2] for r in runs], null, meta)
     paths = save(rep, args.out)
     print((paths["md"]).read_text())

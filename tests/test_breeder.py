@@ -93,3 +93,34 @@ def test_end_to_end_breed_and_report_keeps_holdout_out_of_breeding():
     assert "Holdout" in markdown(rep)
     page = html(rep)
     assert "/*BREEDER_DATA*/null" not in page and sel["champion"] in page
+
+
+def test_10k_account_sizes_in_whole_contracts_and_skips_oversized_stops():
+    bars = [(100, 100.5, 99.9, 100.2), (100.2, 100.6, 100.1, 100.4), (100.4, 100.8, 100.3, 100.5),
+            (100.5, 100.6, 100.4, 100.5), (100.5, 120, 80, 100)] + [(100, 100.1, 99.9, 100)] * 70
+    one = simulate_session(_genes(), _session(bars))[0]
+    # stop 5 points on MES = $25 + $1.50 commission + $1.25 slippage = $27.75 a contract: 3 fit in $100
+    sized = simulate_session(_genes(), _session(bars), risk_usd=100)[0]
+    assert one.qty == 1 and sized.qty == 3
+    assert abs(sized.pnl - 3 * one.pnl) < 1e-9 and abs(sized.r - sized.pnl / 100) < 1e-9
+    assert -100 <= sized.pnl < 0  # a normal stop-out stays inside the $100 budget
+    skips = {}
+    wide = simulate_session(_genes(stop_atr=1.0), _session(bars, atr=50.0), risk_usd=100, skips=skips)
+    assert wide == [] and skips == {"ES=F": 1}  # 50-point stop = $250 for one contract: skipped
+
+
+def test_10k_report_shows_balances():
+    data = synthetic(["ES=F", "CL=F"], days=24)
+    br = Breeder(data, BreedOptions(population=16, generations=3, min_trades=5, finalists=5, risk_usd=100,
+                                    account=10000))
+    br.evolve()
+    sel = br.select()
+    assert "champion_skipped" in sel
+    meta = {"source": "synthetic", "interval": 5, "symbols": list(data), "sessions": 24, "first_day": "x",
+            "last_day": "y", "warnings": [], "account": {"start": 10000, "risk": 100, "max_qty": 20}}
+    rep = build(br, sel, [], None, meta)
+    assert "skipped" in rep["champion"] and all("qty" in t for t in rep["champion"]["trades"]["holdout"])
+    md = markdown(rep)
+    assert "$10,000 account" in md and "Balance from $10,000" in md
+    page = html(rep)
+    assert "Bot Breeder Lab $10K" in page and "/*BREEDER_DATA*/null" not in page

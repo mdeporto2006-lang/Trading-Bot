@@ -26,7 +26,16 @@ def _line(name: str, m: dict | None) -> str:
             f"{m['pf']:.2f} | {m['total_r']:+.1f}R (${m['total_usd']:+,.0f}) |")
 
 
-def verdict(champ: dict, target: float, min_hold: int, null: dict | None) -> dict:
+def _usd(x: float) -> str:
+    return f"{'-' if x < 0 else '+'}${abs(x):,.0f}"
+
+
+def _bal(acct: dict, m: dict | None) -> str:
+    end = acct["start"] + (m or {}).get("total_usd", 0.0)
+    return f"${end:,.0f}"
+
+
+def verdict(champ: dict, target: float, min_hold: int, null: dict | None, acct: dict | None = None) -> dict:
     h = champ.get("holdout") or {}
     tr, va = champ["train"], champ.get("validate") or {}
     n = h.get("trades", 0)
@@ -63,10 +72,24 @@ def verdict(champ: dict, target: float, min_hold: int, null: dict | None) -> dic
                      + (f"did {_pct(nh['win_rate'])} ({nh['exp_r']:+.3f}R) over {nh['trades']} trades on its holdout. "
                         if nh.get("trades") else "made no trades on its holdout. ")
                      + "That is what luck alone can do in-sample, so only the holdout number counts.")
+    if acct:
+        start, risk = acct["start"], acct["risk"]
+        parts = []
+        for name, m in (("train", tr), ("validate", va), ("holdout", h)):
+            if m and m.get("trades"):
+                parts.append(f"{name} {_bal(acct, m)} ({_usd(m['total_usd'])}, worst drawdown "
+                             f"-${m.get('max_dd_usd', 0):,.0f})")
+        lines.insert(0, f"Account: ${start:,.0f} to start, ${risk:,.0f} risked a trade (1R = ${risk:,.0f}), "
+                        f"sized in whole contracts. Each split starts again at ${start:,.0f}. Ending balance: "
+                        + "; ".join(parts) + ".")
+        if n:
+            head = (f"${start:,.0f} became {_bal(acct, h)} on the never-seen holdout days "
+                    f"({_usd(h['total_usd'])} over {n} trades). ") + head
     s2 = champ.get("holdout_2tick")
     if s2 and s2.get("trades"):
         lines.append(f"Stress test, holdout with double slippage (2 ticks a fill): {_pct(s2['win_rate'])}, "
-                     f"{s2['exp_r']:+.3f}R per trade, profit factor {s2['pf']:.2f}.")
+                     f"{s2['exp_r']:+.3f}R per trade, profit factor {s2['pf']:.2f}"
+                     + (f", balance {_bal(acct, s2)}." if acct else "."))
     return {"headline": head, "reached": reached, "solid": reached and lo >= target and n >= 100, "lines": lines,
             "holdout_ci95": [lo, hi]}
 
@@ -95,7 +118,8 @@ def build(main: Breeder, sel: dict, seeds: list[dict], null: dict | None, meta: 
                if b.get("finalist") or b.get("on_champion_line") or b["how"] == "textbook"}
     bots = [_strip(b, bid in notable) for bid, b in main.bots.items()]
     gens = main.generations  # each keeps its population list: the arena replays it
-    v = verdict(champ, main.opts.target_win_rate, main.min_hold, null)
+    acct = meta.get("account")
+    v = verdict(champ, main.opts.target_win_rate, main.min_hold, null, acct)
     textbook = [{"id": b["id"], "family": b["family"], "about": b["about"], "train": b["train"],
                  "validate": b.get("validate"), "holdout": b.get("holdout")}
                 for b in main.bots.values() if b["how"] == "textbook"]
@@ -103,11 +127,13 @@ def build(main: Breeder, sel: dict, seeds: list[dict], null: dict | None, meta: 
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "meta": meta | {"days": main.days(), "min_trades": {"train": main.opts.min_trades,
                                                              "validate": main.min_val, "holdout": main.min_hold},
-                        "options": main.opts.__dict__,
+                        "options": {k: x for k, x in main.opts.__dict__.items()
+                                    if x is not None or k not in ("risk_usd", "account")},
                         "contracts": {s: c.__dict__ for s, c in CONTRACTS.items() if s in main.universe},
                         "families": list(gm.FAMILIES)},
         "verdict": v,
-        "champion": _strip(champ, True) | {"trades": sel["champion_trades"]},
+        "champion": _strip(champ, True) | {"trades": sel["champion_trades"]}
+        | ({"skipped": sel["champion_skipped"]} if "champion_skipped" in sel else {}),
         "lineage": sel["lineage"],
         "finalists": [_strip(main.bots[b], True) for b in sel["finalists"]],
         "textbook": textbook,
@@ -118,39 +144,64 @@ def build(main: Breeder, sel: dict, seeds: list[dict], null: dict | None, meta: 
     }
 
 
+def _acct_line(name: str, m: dict | None, acct: dict) -> str:
+    if not m or not m.get("trades"):
+        return f"| {name} | 0 | - | ${acct['start']:,.0f} | - | - |"
+    lo, hi = ci95(m["wins"], m["trades"])
+    return (f"| {name} | {m['trades']} | {_pct(m['win_rate'])} ({_pct(lo)}–{_pct(hi)}) | {_bal(acct, m)} | "
+            f"{_usd(m['total_usd'])} ({m['total_r']:+.1f}R) | -${m.get('max_dd_usd', 0):,.0f} |")
+
+
 def markdown(rep: dict) -> str:
     c, v, m = rep["champion"], rep["verdict"], rep["meta"]
     d = m["days"]
-    out = [f"## Bot breeder: {v['headline']}", ""]
+    acct = m.get("account")
+    title = f"Bot breeder, ${acct['start']:,.0f} account" if acct else "Bot breeder"
+    out = [f"## {title}: {v['headline']}", ""]
     out += [f"**Champion {c['id']}** ({c['family']}): {c['about']}", ""]
-    out += ["| Split | Trades | Win rate (95% range) | Per trade | Profit factor | Total |",
-            "|---|---|---|---|---|---|",
-            _line(f"Train {d['train'][0]}→{d['train'][-1]} ({len(d['train'])} days)", c["train"]),
-            _line(f"Validate {d['validate'][0]}→{d['validate'][-1]} ({len(d['validate'])} days)", c.get("validate")),
-            _line(f"**Holdout** {d['holdout'][0]}→{d['holdout'][-1]} ({len(d['holdout'])} days)", c.get("holdout")),
-            ""]
+    if acct:
+        out += [f"| Split | Trades | Win rate (95% range) | Balance from ${acct['start']:,.0f} | P&L | Worst drawdown |",
+                "|---|---|---|---|---|---|",
+                _acct_line(f"Train {d['train'][0]}→{d['train'][-1]} ({len(d['train'])} days)", c["train"], acct),
+                _acct_line(f"Validate {d['validate'][0]}→{d['validate'][-1]} ({len(d['validate'])} days)",
+                           c.get("validate"), acct),
+                _acct_line(f"**Holdout** {d['holdout'][0]}→{d['holdout'][-1]} ({len(d['holdout'])} days)",
+                           c.get("holdout"), acct),
+                ""]
+    else:
+        out += ["| Split | Trades | Win rate (95% range) | Per trade | Profit factor | Total |",
+                "|---|---|---|---|---|---|",
+                _line(f"Train {d['train'][0]}→{d['train'][-1]} ({len(d['train'])} days)", c["train"]),
+                _line(f"Validate {d['validate'][0]}→{d['validate'][-1]} ({len(d['validate'])} days)", c.get("validate")),
+                _line(f"**Holdout** {d['holdout'][0]}→{d['holdout'][-1]} ({len(d['holdout'])} days)", c.get("holdout")),
+                ""]
     out += [f"- {x}" for x in v["lines"]]
     out += ["", "### Textbook versions (generation 0, no breeding)", "",
             "| Family | Train | Validate | Holdout |", "|---|---|---|---|"]
     for t in rep["textbook"]:
-        f = lambda x: "-" if not x or not x["trades"] else f"{_pct(x['win_rate'])}, {x['exp_r']:+.2f}R, n={x['trades']}"
+        f = lambda x: "-" if not x or not x["trades"] else (
+            f"{_pct(x['win_rate'])}, {_usd(x['total_usd'])}, n={x['trades']}" if acct
+            else f"{_pct(x['win_rate'])}, {x['exp_r']:+.2f}R, n={x['trades']}")
         out.append(f"| {t['family']} | {f(t['train'])} | {f(t.get('validate'))} | {f(t.get('holdout'))} |")
     if rep.get("seeds") and len(rep["seeds"]) > 1:
         out += ["", "### Every breeding run (different random seeds)", "",
                 "| Seed | Champion | Train | Validate | Holdout |", "|---|---|---|---|---|"]
         for s in rep["seeds"]:
-            f = lambda x: "-" if not x or not x["trades"] else f"{_pct(x['win_rate'])}, {x['exp_r']:+.2f}R, n={x['trades']}"
+            f = lambda x: "-" if not x or not x["trades"] else (
+            f"{_pct(x['win_rate'])}, {_usd(x['total_usd'])}, n={x['trades']}" if acct
+            else f"{_pct(x['win_rate'])}, {x['exp_r']:+.2f}R, n={x['trades']}")
             out.append(f"| {s['seed']} | {s['family']} | {f(s['train'])} | {f(s['validate'])} | {f(s['holdout'])} |")
     out += ["", f"Data: {m['source']} {m['interval']}-minute bars, {', '.join(m['symbols'])}. "
             f"{len(rep['bots'])} bots bred over {len(rep['generations']) - 1} generations. "
             "Costs: 1 tick slippage on stops and market fills, round-trip commission per contract. "
+            + (f"Sized to risk ${acct['risk']:,.0f} a trade in whole contracts. " if acct else "") +
             "A win is a trade with P&L above zero after costs."]
     out += [f"- {w}" for w in m.get("warnings", [])]
     return "\n".join(out) + "\n"
 
 
 def html(rep: dict) -> str:
-    page = (STATIC / "breeder.html").read_text()
+    page = (STATIC / ("breeder_10k.html" if rep["meta"].get("account") else "breeder.html")).read_text()
     data = json.dumps(rep, separators=(",", ":"), default=str).replace("</", "<\\/")
     return page.replace("/*BREEDER_DATA*/null", data, 1)
 
