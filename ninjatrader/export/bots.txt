@@ -1,0 +1,163 @@
+# Bred bots for NinjaTrader's BredBot strategy. Written by: python -m tradebot paper export
+# 2026-12-02 20:14 UTC. SIM/DEMO ACCOUNTS ONLY.
+# risk_usd: dollars risked a trade (whole contracts, max 20); min_rr: every target at least this many R.
+
+[general]
+interval=5
+risk_usd=100.0
+min_rr=3.0
+bot_daily_loss_usd=300.0
+all_bots_daily_loss_usd=600.0
+max_open_positions=6
+max_trades_all_bots=40
+
+[bot B1]
+rank=1
+id=G153-4791
+key=5cf26c729eb3
+status=champion
+about=follow the first 30 min move (from prev close) if > 0.06 ATR; 0.2 ATR stop, 5.25R target; trail 0.5R after 0.5R; ES RTY
+backtest=holdout (never-seen days) trades 10, win rate 70.00%, +0.189R a trade
+gene.breakeven_r=0
+gene.dev_k=2.6
+gene.direction=both
+gene.entry_end_min=30
+gene.entry_start_min=15
+gene.family=intraday_mom
+gene.flatten_before_min=60
+gene.max_trades_day=2
+gene.mom_from=prev_close
+gene.mom_threshold_atr=0.06
+gene.mom_window_min=30
+gene.or_max_atr=1.1
+gene.or_min_atr=0.08
+gene.or_minutes=15
+gene.orb_buffer_ticks=5
+gene.pull_above_bars=5
+gene.pull_touch_atr=0.01
+gene.stop_atr=0.2
+gene.stop_mode=atr
+gene.target_mode=vwap
+gene.target_r=5.25
+gene.time_stop_bars=0
+gene.trail_after_r=0.5
+gene.trail_dist_r=0.5
+gene.trend_filter=off
+gene.trend_lookback=60
+gene.vwap_confirm=false
+gene.vwap_min_bars=3
+gene.symbols=ES=F,RTY=F
+
+[bot B2]
+rank=2
+id=G95-4101
+key=73b2558a13df
+status=champion
+about=buy pullbacks to VWAP in the 20-day trend; structure stop, 4.0R target; trail 1.75R after 0.5R, time stop 6 bars; CL YM
+backtest=holdout (never-seen days) trades 19, win rate 31.58%, +0.057R a trade
+gene.breakeven_r=0
+gene.dev_k=2.3
+gene.direction=both
+gene.entry_end_min=55
+gene.entry_start_min=70
+gene.family=trend_pullback
+gene.flatten_before_min=40
+gene.max_trades_day=1
+gene.mom_from=prev_close
+gene.mom_threshold_atr=0.08
+gene.mom_window_min=30
+gene.or_max_atr=0.25
+gene.or_min_atr=0.3
+gene.or_minutes=10
+gene.orb_buffer_ticks=1
+gene.pull_above_bars=3
+gene.pull_touch_atr=0.1
+gene.stop_atr=0.54
+gene.stop_mode=structure
+gene.target_mode=r
+gene.target_r=4.0
+gene.time_stop_bars=6
+gene.trail_after_r=0.5
+gene.trail_dist_r=1.75
+gene.trend_filter=against
+gene.trend_lookback=20
+gene.vwap_confirm=true
+gene.vwap_min_bars=21
+gene.symbols=CL=F,YM=F
+
+[bot B3]
+rank=3
+id=G46-4161
+key=cb66618ac8f5
+status=champion
+about=follow the first 30 min move (from prev close) if > 0.1 ATR; 0.24 ATR stop, 0.5R target; breakeven at 1.5R, trail 0.5R after 0.5R; ES RTY YM (target raised to 3R by the reward:risk rule)
+backtest=holdout (never-seen days) trades 9, win rate 77.78%, +0.114R a trade
+gene.breakeven_r=1.5
+gene.dev_k=2.6
+gene.direction=both
+gene.entry_end_min=110
+gene.entry_start_min=40
+gene.family=intraday_mom
+gene.flatten_before_min=15
+gene.max_trades_day=1
+gene.mom_from=prev_close
+gene.mom_threshold_atr=0.1
+gene.mom_window_min=30
+gene.or_max_atr=1.1
+gene.or_min_atr=0.08
+gene.or_minutes=15
+gene.orb_buffer_ticks=5
+gene.pull_above_bars=5
+gene.pull_touch_atr=0.01
+gene.stop_atr=0.24
+gene.stop_mode=atr
+gene.target_mode=r
+gene.target_r=0.5
+gene.time_stop_bars=0
+gene.trail_after_r=0.5
+gene.trail_dist_r=0.5
+gene.trend_filter=off
+gene.trend_lookback=10
+gene.vwap_confirm=false
+gene.vwap_min_bars=3
+gene.symbols=ES=F,RTY=F,YM=F
+
+[symbol CL=F]
+nt_root=MCL
+name=WTI crude oil
+tick=0.01
+multiplier=100.0
+commission_rt=1.5
+open_min=540
+close_min=870
+session_et=09:00-14:30
+
+[symbol ES=F]
+nt_root=MES
+name=S&P 500 E-mini
+tick=0.25
+multiplier=5.0
+commission_rt=1.5
+open_min=570
+close_min=960
+session_et=09:30-16:00
+
+[symbol RTY=F]
+nt_root=M2K
+name=Russell 2000 E-mini
+tick=0.1
+multiplier=5.0
+commission_rt=1.5
+open_min=570
+close_min=960
+session_et=09:30-16:00
+
+[symbol YM=F]
+nt_root=MYM
+name=Dow E-mini
+tick=1.0
+multiplier=0.5
+commission_rt=1.5
+open_min=570
+close_min=960
+session_et=09:30-16:00
