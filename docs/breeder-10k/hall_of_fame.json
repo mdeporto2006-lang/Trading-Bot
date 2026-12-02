@@ -325,6 +325,110 @@
      }
     }
    }
+  },
+  {
+   "key": "362ecce1c72e",
+   "id": "G136-3328",
+   "family": "intraday_mom",
+   "about": "follow the first 30 min move (from prev close) if > 0.04 ATR; 0.2 ATR stop, 6.0R target; trail 0.5R after 0.5R; ES RTY",
+   "genes": {
+    "family": "intraday_mom",
+    "direction": "both",
+    "trend_filter": "off",
+    "trend_lookback": 20,
+    "entry_start_min": 5,
+    "entry_end_min": 80,
+    "flatten_before_min": 60,
+    "max_trades_day": 3,
+    "stop_mode": "atr",
+    "stop_atr": 0.2,
+    "target_mode": "r",
+    "target_r": 6.0,
+    "breakeven_r": 0,
+    "trail_after_r": 0.5,
+    "trail_dist_r": 0.5,
+    "time_stop_bars": 0,
+    "or_minutes": 15,
+    "orb_buffer_ticks": 5,
+    "or_min_atr": 0.08,
+    "or_max_atr": 1.1,
+    "dev_k": 2.6,
+    "vwap_confirm": false,
+    "vwap_min_bars": 3,
+    "mom_window_min": 30,
+    "mom_threshold_atr": 0.04,
+    "mom_from": "prev_close",
+    "pull_touch_atr": 0.01,
+    "pull_above_bars": 5,
+    "symbols": [
+     "ES=F",
+     "RTY=F"
+    ]
+   },
+   "crowned": "2026-12-02T19:05:00+00:00",
+   "data_from": "2026-09-23",
+   "data_to": "2026-12-02",
+   "times_crowned": 1,
+   "at_crowning": {
+    "train": {
+     "trades": 43,
+     "wins": 37,
+     "win_rate": 0.8605,
+     "exp_r": 0.5478,
+     "exp_usd": 54.7847,
+     "pf": 5.5086,
+     "total_usd": 2355.7432,
+     "total_r": 23.5574,
+     "max_dd_r": 1.8225,
+     "max_dd_usd": 182.25,
+     "avg_win_r": 0.7779,
+     "avg_loss_r": -0.8708,
+     "days_traded": 24,
+     "exits": {
+      "trail": 36,
+      "stop": 6,
+      "flatten": 1
+     }
+    },
+    "validate": {
+     "trades": 18,
+     "wins": 13,
+     "win_rate": 0.7222,
+     "exp_r": 0.4865,
+     "exp_usd": 48.6531,
+     "pf": 3.2821,
+     "total_usd": 875.7551,
+     "total_r": 8.7576,
+     "max_dd_r": 2.1,
+     "max_dd_usd": 209.998,
+     "avg_win_r": 0.9688,
+     "avg_loss_r": -0.7675,
+     "days_traded": 12,
+     "exits": {
+      "trail": 14,
+      "stop": 4
+     }
+    },
+    "holdout": {
+     "trades": 11,
+     "wins": 8,
+     "win_rate": 0.7273,
+     "exp_r": 0.1845,
+     "exp_usd": 18.4546,
+     "pf": 1.9103,
+     "total_usd": 203.0007,
+     "total_r": 2.03,
+     "max_dd_r": 0.945,
+     "max_dd_usd": 94.4983,
+     "avg_win_r": 0.5325,
+     "avg_loss_r": -0.7433,
+     "days_traded": 11,
+     "exits": {
+      "trail": 8,
+      "stop": 3
+     }
+    }
+   }
   }
  ]
 }
