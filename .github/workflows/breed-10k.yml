@@ -19,8 +19,14 @@ on:
       interval:
         description: "Bar size in minutes: 5 (~60 days of data) or 1 (~30 days)"
         default: "5"
+      account:
+        description: "Starting balance in dollars"
+        default: "10000"
+      risk:
+        description: "Dollars risked per trade (1R)"
+        default: "100"
   push:
-    branches: [claude/project-thread-popur6]
+    branches: [claude/project-thread-3yk3ku]
     paths:
       - "tradebot/breeder/**"
       - ".github/workflows/breed-10k.yml"
@@ -67,7 +73,7 @@ jobs:
             echo '</details>'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Save the run to docs/breeder-10k
-        if: success()
+        if: success() && github.event_name != 'pull_request'
         continue-on-error: true
         run: |
           mkdir -p docs/breeder-10k
