@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from dataclasses import replace
 
-from . import checkpoint, hall
+from . import checkpoint, hall, tree
 from .contracts import UNIVERSE
 from .data import fetch_yahoo, shuffled, synthetic
 from .evolve import Breeder, BreedOptions
@@ -59,6 +59,11 @@ def add_parser(sub) -> None:
                    help="make --target a hard bar: bots at or above it outrank all others, and the verdict is pass/fail")
     p.add_argument("--min-rr", type=float, default=None,
                    help="reward-to-risk rule: every trade's target at least this many times its risk (2 = 1:2)")
+    p.add_argument("--tree", default=None,
+                   help="tree archive: one family tree that keeps growing across every run (use with --checkpoint)")
+    p.add_argument("--live-base", action="append", default=[],
+                   help="URL folder where scheduled runs publish latest.json/status.json; the lab page polls it")
+    p.add_argument("--live-every", type=int, default=15, help="minutes between scheduled runs (shown on the page)")
     p.add_argument("--hall", default=None,
                    help="hall of fame file: keeps every run's champion and re-tests them all on this run's data")
     p.add_argument("--checkpoint", default=None,
@@ -99,7 +104,8 @@ def run_breed(args) -> None:
     for k in range(args.seeds):
         say(f"--- breeding run {k + 1}/{args.seeds} (seed {k + 1}) ---")
         b = Breeder(data, replace(opts, seed=k + 1), progress=say, start=checkpoint.starts(ck, k),
-                    gen_offset=offset, bred_through=ck["bred_through"] if ck else None)
+                    gen_offset=offset, bred_through=ck["bred_through"] if ck else None,
+                    next_n=(ck or {}).get("next_n", 0))
         b.evolve()
         sel = b.select()
         runs.append((b, sel, _summ(b, sel, k + 1)))
@@ -120,6 +126,8 @@ def run_breed(args) -> None:
             "sessions": len(days), "first_day": days[0].isoformat(), "last_day": days[-1].isoformat(),
             "warnings": warns + (["SYNTHETIC DATA: made-up prices. Says nothing about real markets."]
                                  if args.source == "synthetic" else [])}
+    if args.live_base:
+        meta["live"] = {"bases": args.live_base, "every_min": args.live_every}
     if args.min_rr:
         meta["warnings"] = [f"Reward-to-risk rule 1:{args.min_rr:g}: every trade aims for at least {args.min_rr:g}× what it risks "
                  + (f"(risk ${args.risk:,.0f}, aim for ${args.risk * args.min_rr:,.0f}+). " if args.risk else "")
@@ -134,9 +142,16 @@ def run_breed(args) -> None:
         meta["checkpoint"] = {"continued": bool(ck), "gen_offset": offset, "bred_through": ck["bred_through"] if ck else None,
                               "history": (ck or {}).get("history", [])}
     rep = build(main, sel, [r[2] for r in runs], null, meta)
+    if args.tree:
+        arch = tree.merge(tree.load(args.tree), main, [e["id"] for e in rep.get("hall_of_fame") or []]
+                          + [rep["champion"]["id"]], rep["created"])
+        tree.save(args.tree, arch)
+        rep["tree"] = arch
+        say(f"Tree archive: {len(arch['bots'])} bots over {len(arch['gens'])} generations "
+            f"({arch['pruned']} long-extinct dead ends pruned)")
     if args.checkpoint:
         new = checkpoint.save(args.checkpoint, ck, [(k + 1, r[0]) for k, r in enumerate(runs)], rep["created"],
-                              args.generations)
+                              args.generations, main)
         rep["meta"]["checkpoint"]["generations_total"] = new["generations_total"]
         rep["meta"]["checkpoint"]["history"] = new["history"]
         say(f"Checkpoint saved: {new['generations_total']} generations in total ({args.checkpoint})")

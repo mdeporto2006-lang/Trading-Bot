@@ -28,15 +28,19 @@ def load(path: str | Path) -> dict | None:
 
 
 def starts(ck: dict | None, seed_index: int) -> list[dict]:
-    """The genomes breeding run `seed_index` continues from."""
-    if not ck or not ck.get("runs"):
+    """What breeding run `seed_index` continues from: [{"id", "genes"}] (older files: bare genomes).
+    Newer checkpoints keep one population, the winning run's, and every seed continues from it with
+    its own random draws: the losing runs' lines end, the winning bloodline goes on."""
+    if not ck:
         return []
-    runs = ck["runs"]
-    return runs[seed_index % len(runs)]["population"]
+    if ck.get("population"):
+        return ck["population"]
+    runs = ck.get("runs") or []
+    return runs[seed_index % len(runs)]["population"] if runs else []
 
 
-def save(path: str | Path, ck: dict | None, runs: list, created: str, gens: int) -> dict:
-    """runs: [(seed, Breeder)] after evolve(). Returns the new checkpoint."""
+def save(path: str | Path, ck: dict | None, runs: list, created: str, gens: int, main=None) -> dict:
+    """runs: [(seed, Breeder)] after evolve(); main: the winning run's Breeder. Returns the new checkpoint."""
     prev = ck or {}
     offset = prev.get("generations_total", 0)
     trained = [max(b.train) for _, b in runs if b.train]
@@ -50,7 +54,8 @@ def save(path: str | Path, ck: dict | None, runs: list, created: str, gens: int)
             "train_days": [min(first.train).isoformat(), max(first.train).isoformat()] if first.train else None,
             "continued": bool(prev),
         }],
-        "runs": [{"seed": seed, "population": [b.bots[x]["genes"] for x in b.final_pop]} for seed, b in runs],
+        "population": [{"id": x, "genes": (main or first).bots[x]["genes"]} for x in (main or first).final_pop],
+        "next_n": max(b._n for _, b in runs),
     }
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)

@@ -157,17 +157,20 @@ def test_checkpoint_continues_breeding_and_keeps_holdout_after_ancestors(tmp_pat
     first.evolve()
     path = tmp_path / "ck.json"
     ck = checkpoint.save(path, None, [(1, first)], "run1", 3)
-    assert ck["generations_total"] == 3 and len(ck["runs"][0]["population"]) == len(first.final_pop)
+    assert ck["generations_total"] == 3 and [e["id"] for e in ck["population"]] == first.final_pop
     ck = checkpoint.load(path)
     # pretend the ancestors trained one day into this run's holdout: that day must be dropped
     hold = sorted(first.hold)
     nxt = Breeder(data, opts, start=checkpoint.starts(ck, 0), gen_offset=ck["generations_total"],
-                  bred_through=hold[0].isoformat())
+                  bred_through=hold[0].isoformat(), next_n=ck["next_n"])
     assert min(nxt.hold) > hold[0] and len(nxt.hold) == len(hold) - 1
     nxt.evolve()
     carried = [b for b in nxt.bots.values() if b["how"] == "checkpoint"]
-    assert carried and all(b["id"].startswith("G3-") for b in carried)
-    assert {gm.key(b["genes"]) for b in carried} <= {gm.key(g) for g in ck["runs"][0]["population"]}
+    # carried bots keep their ids (the tree links across runs); new bots never reuse an old id
+    assert carried and {b["id"] for b in carried} <= set(first.final_pop)
+    new_ids = {b for b, x in nxt.bots.items() if x["how"] != "checkpoint"}
+    assert new_ids and not new_ids & set(first.bots) and all(b.startswith("G3-") or b.startswith("G4-")
+                                                              or b.startswith("G5-") or b.startswith("G6-") for b in new_ids)
     ck2 = checkpoint.save(path, ck, [(1, nxt)], "run2", 3)
     assert ck2["generations_total"] == 6 and [h["from_gen"] for h in ck2["history"]] == [0, 3]
 
@@ -188,3 +191,24 @@ def test_win_bar_ranks_bots_that_meet_it_first():
     lo = {"trades": 50, "wins": 25, "win_rate": 0.50, "exp_r": 0.9, "pf": 3.0}
     assert fitness(hi, 30, True, 0.6) > fitness(lo, 30, True, 0.6)
     assert fitness(hi, 30, True) < fitness(lo, 30, True)  # without the bar, expectancy can win
+
+
+def test_tree_archive_grows_across_runs_and_links_carried_bots(tmp_path):
+    from tradebot.breeder import checkpoint, tree
+    data = synthetic(["ES=F", "CL=F"], days=24)
+    opts = BreedOptions(population=12, generations=3, min_trades=5, finalists=4)
+    arch, ck, prev = tree.load(tmp_path / "t.json"), None, None
+    for run in range(3):
+        br = Breeder(data, opts, start=checkpoint.starts(ck, 0), gen_offset=(ck or {}).get("generations_total", 0),
+                     next_n=(ck or {}).get("next_n", 0))
+        br.evolve()
+        sel = br.select()
+        arch = tree.merge(arch, br, [sel["champion"]], f"run{run}", recent=100, recent_dead=100)
+        ck = checkpoint.save(tmp_path / "ck.json", ck, [(1, br)], f"run{run}", 3, br)
+        if prev:  # every carried-over bot is the same node as in the last run
+            assert all(b in prev for b, x in br.bots.items() if x["how"] == "checkpoint")
+        prev = set(br.final_pop)
+    assert [g["gen"] for g in arch["gens"]] == list(range(10))  # 0..9: one continuous generation axis
+    assert max(b["a"] for b in arch["bots"].values()) == 9
+    tree.save(tmp_path / "t.json", arch)
+    assert tree.load(tmp_path / "t.json")["runs"][-1]["to_gen"] == 9

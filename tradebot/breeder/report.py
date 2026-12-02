@@ -256,4 +256,10 @@ def save(rep: dict, out_dir: str | Path) -> dict[str, Path]:
     paths["json"].write_text(json.dumps(rep, separators=(",", ":"), default=str))
     paths["md"].write_text(markdown(rep))
     paths["html"].write_text(html(rep))
+    # tiny file the live page polls to learn a newer run exists before downloading latest.json
+    ck = rep["meta"].get("checkpoint") or {}
+    paths["status"] = out / "status.json"
+    paths["status"].write_text(json.dumps({
+        "created": rep["created"], "champion": rep["champion"]["id"], "headline": rep["verdict"]["headline"],
+        "generations_total": ck.get("generations_total", len(rep["generations"]) - 1)}))
     return paths

@@ -92,11 +92,13 @@ def _slim(m: dict, sized: bool = False) -> dict:
 class Breeder:
     def __init__(self, data: dict[str, list[Session]], opts: BreedOptions | None = None,
                  universe: list[str] | None = None, progress=None, start: list[dict] | None = None,
-                 gen_offset: int = 0, bred_through: str | None = None):
+                 gen_offset: int = 0, bred_through: str | None = None, next_n: int = 0):
         """start: genomes from a checkpoint (the last run's final population) to continue breeding.
         gen_offset: generations already bred before this run (bot ids continue from there).
         bred_through: the last day any checkpoint ancestor was trained on. Validate and holdout
-        only ever use days after it, so they stay days the whole bloodline has never seen."""
+        only ever use days after it, so they stay days the whole bloodline has never seen.
+        start entries may be {"id", "genes"}: a carried-over bot keeps its id, so the family tree
+        links across runs. next_n continues the bot counter so new ids never repeat old ones."""
         self.data = data
         self.opts = opts or BreedOptions()
         self.universe = universe or sorted(s for s, ss in data.items() if ss)
@@ -118,7 +120,7 @@ class Breeder:
         self.by_key: dict[str, str] = {}
         self.generations: list[dict] = []
         self.progress = progress or (lambda s: None)
-        self._n = 0
+        self._n = next_n
 
     # ------------------------------------------------------------------
     def _run(self, g: dict, days: set, slip_mult: float = 1.0, skips: dict | None = None):
@@ -130,14 +132,18 @@ class Breeder:
     def _score(self, g: dict, days: set) -> dict:
         return metrics(self._run(g, days))
 
-    def _new_bot(self, g: dict, gen: int, parents: list[str], how: str, mutations: list[str]) -> str | None:
+    def _new_bot(self, g: dict, gen: int, parents: list[str], how: str, mutations: list[str],
+                 fixed_id: str | None = None) -> str | None:
         if self.opts.min_rr and g["target_r"] < self.opts.min_rr:  # RR rule: the gene can't go below it
             g = dict(g, target_r=self.opts.min_rr)
         k = gm.key(g)
         if k in self.by_key:
             return None
-        self._n += 1
-        bid = f"G{gen + self.gen_offset}-{self._n}"
+        if fixed_id and fixed_id not in self.bots:
+            bid = fixed_id
+        else:
+            self._n += 1
+            bid = f"G{gen + self.gen_offset}-{self._n}"
         tr = self._run(g, self.train)
         m = metrics(tr)
         # Consistency: the bot must pass in BOTH halves of the train days, and
@@ -196,11 +202,12 @@ class Breeder:
             bid = self._new_bot(gm.textbook(fam, self.rng, self.universe), 0, [], "textbook", [])
             if bid:
                 pop.append(bid)
-        for g in self.start:  # checkpoint: carry the last run's population over
+        for e in self.start:  # checkpoint: carry the last run's population over
             if len(pop) >= o.population:
                 break
+            old_id, g = (e.get("id"), e["genes"]) if "genes" in e else (None, e)
             g = dict(g, symbols=[x for x in g["symbols"] if x in self.universe] or list(self.universe[:1]))
-            bid = self._new_bot(g, 0, [], "checkpoint", [])
+            bid = self._new_bot(g, 0, [], "checkpoint", [], fixed_id=old_id)
             if bid:
                 pop.append(bid)
         i = 0

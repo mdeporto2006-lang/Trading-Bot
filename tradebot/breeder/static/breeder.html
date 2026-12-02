@@ -33,6 +33,11 @@ button, select { font: inherit; color: inherit; }
 header { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
 h1 { margin: 0; font: 700 22px/1.1 var(--f-display); letter-spacing: .06em; }
 h1 b { color: var(--teal); }
+.live { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--line-2);
+  font: 600 11px/1.4 var(--f-display); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.live.on { color: #ff6b78; border-color: rgba(255, 42, 61, .6); }
+.live.on i { width: 7px; height: 7px; border-radius: 50%; background: #ff2a3d; box-shadow: 0 0 10px #ff2a3d; animation: pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .live.on i { animation: none; } }
 .sub { color: var(--dim); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
 h2 { margin: 0 0 10px; font: 600 12px/1.2 var(--f-display); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
 .panel { border: 1px solid var(--line); background: var(--panel); padding: 14px; min-width: 0; }
@@ -82,7 +87,7 @@ th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: rig
 th { color: var(--dim); font: 600 10.5px/1.2 var(--f-display); letter-spacing: .12em; text-transform: uppercase; }
 td:first-child, th:first-child, td.l, th.l { text-align: left; }
 tr.champ td { background: rgba(255,211,107,.07); }
-.chain { display: grid; gap: 4px; font-size: 12px; }
+.chain { display: grid; gap: 4px; font-size: 12px; max-height: 420px; overflow: auto; }
 .chain div { display: grid; grid-template-columns: 90px 1fr; gap: 8px; }
 .note { color: var(--dim); font-size: 12px; max-width: 110ch; }
 .warns { margin: 0; padding-left: 18px; color: var(--dim); font-size: 12px; }
@@ -134,6 +139,7 @@ tr.champ td { background: rgba(255,211,107,.07); }
 <div class="wrap">
   <header>
     <h1>BOT <b>BREEDER</b> LAB</h1>
+    <span class="live" id="live" hidden></span>
     <span class="sub" id="meta">loading…</span>
   </header>
 
@@ -184,7 +190,8 @@ tr.champ td { background: rgba(255,211,107,.07); }
       <button class="btn" id="show-line" aria-pressed="false">Champion's bloodline</button>
       <span class="legend" id="fam-legend"></span>
     </div>
-    <p class="note">Columns are generations, left to right; when a run continues from a checkpoint, the first column is the last run's population carried over. Each dot is a bot, colored by strategy family; bigger and brighter means fitter on the training days. A line is a parent-to-child link. A horizontal bar means the bot survived as an elite into later generations. Faded dots are dead ends: they had no children. Gold is the champion and its ancestors. Click any bot.</p>
+    <p class="note" id="tree-info"></p>
+    <p class="note">Columns are generations, left to right; when a run continues from a checkpoint, the first column is the last run's population carried over. Each dot is a bot, colored by strategy family; bigger and brighter means fitter on the training days. A line is a parent-to-child link. A horizontal bar means the bot survived as an elite into later generations. Faded dots are dead ends: they had no children. Gold is the champion and its ancestors, followed back through every run. Dashed lines mark where each run picked up from the last one's checkpoint; the newest generations are on the right. Click any bot.</p>
     <div class="tree-grid">
       <div class="scroll tree"><svg id="tree"></svg></div>
       <aside class="detail" id="detail"><span class="note">Click a bot in the tree to see its genes, parents, mutations and scores.</span></aside>
@@ -273,7 +280,8 @@ function splitCard(name, m, days, goal, hold) {
 }
 
 function evoChart(rep) {
-  const g = rep.generations, svg = $("#evo"), W = Math.max(640, g.length * 14 + 80), H = 230, L = 44, R = 12, T = 12, B = 30;
+  const g = rep.tree && rep.tree.gens && rep.tree.gens.length ? rep.tree.gens
+    : rep.generations.map(d => Object.assign({}, d, { gen: d.gen + GOFF, n: (d.population || []).length })), svg = $("#evo"), W = Math.max(640, g.length * 14 + 80), H = 230, L = 44, R = 12, T = 12, B = 30;
   svg.setAttribute("width", W); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const x = i => L + (W - L - R) * (g.length > 1 ? i / (g.length - 1) : 0), y = v => T + (H - T - B) * (1 - v);
   const goal = rep.meta.options.target_win_rate;
@@ -285,7 +293,7 @@ function evoChart(rep) {
   const pts = (key) => g.map((d, i) => d[key] == null ? null : [x(i), y(d[key])]).filter(Boolean);
   const path = p => p.map((q, i) => (i ? "L" : "M") + q[0].toFixed(1) + "," + q[1].toFixed(1)).join("");
   const wr = pts("best_win_rate");
-  const pass = g.map((d, i) => [x(i), y(d.passing / (d.population ? d.population.length : rep.meta.options.population))]);
+  const pass = g.map((d, i) => [x(i), y(d.passing / (d.n || rep.meta.options.population))]);
   s += `<path d="${path(pass)}" fill="none" stroke="${css("--violet")}" stroke-width="1.5" opacity=".8"/>`;
   if (wr.length) {
     s += `<path d="${path(wr)} L${wr[wr.length - 1][0]},${y(0)} L${wr[0][0]},${y(0)}Z" fill="${css("--teal")}" opacity=".08"/>`;
@@ -294,7 +302,7 @@ function evoChart(rep) {
     s += `<circle cx="${e[0]}" cy="${e[1]}" r="4" fill="${css("--teal")}"/>`;
   }
   const step = Math.max(1, Math.ceil(g.length / 12));
-  g.forEach((d, i) => { if (i % step === 0 || i === g.length - 1) s += `<text x="${x(i)}" y="${H - 10}" fill="${css("--dim")}" font-size="10" text-anchor="middle">${d.gen + GOFF}</text>`; });
+  g.forEach((d, i) => { if (i % step === 0 || i === g.length - 1) s += `<text x="${x(i)}" y="${H - 10}" fill="${css("--dim")}" font-size="10" text-anchor="middle">${d.gen}</text>`; });
   s += `<text x="${L}" y="${H - 0}" fill="${css("--dim")}" font-size="10">generation →</text>`;
   svg.innerHTML = s;
   $("#evo-legend").innerHTML = `<span><i style="background:${css("--teal")}"></i>best train win rate among bots that pass the money gates</span>
@@ -312,70 +320,110 @@ function rrOf(b) {
   r = Math.max(+r, MINRR || 0);
   return "1:" + (+r.toFixed(2));
 }  // GOFF: generations bred before this run (checkpoint)
+// The family tree. With a tree archive (rep.tree) it is every run's bots in one tree that keeps
+// growing; without one, just this run. Every node uses absolute generation numbers.
+let TNODES = [], TBY = {};
+function buildTree(rep) {
+  const fin = new Set(rep.finalists.map(f => f.id));
+  if (rep.tree && rep.tree.bots) {
+    TNODES = Object.entries(rep.tree.bots).map(([id, x]) => ({ id, gen: x.g, alive_until: x.a, parents: x.p, how: x.h,
+      family: x.f, fitness: x.fit, children: x.c, passes: x.ok, t: { n: x.t[0], wr: x.t[1], er: x.t[2] }, about: x.about,
+      mutations: x.m, finalist: fin.has(id), champion: id === rep.champion.id }));
+  } else {
+    TNODES = rep.bots.map(b => ({ id: b.id, gen: b.gen + GOFF, alive_until: b.alive_until + GOFF, parents: b.parents, how: b.how,
+      family: b.family, fitness: b.fitness, children: b.children, passes: b.passes, t: b.t, about: b.about, mutations: b.mutations,
+      finalist: fin.has(b.id), champion: b.id === rep.champion.id }));
+  }
+  TBY = Object.fromEntries(TNODES.map(n => [n.id, n]));
+  // the champion's bloodline, followed back through every run
+  const line = new Set(), stack = [rep.champion.id];
+  while (stack.length) { const x = stack.pop(); if (line.has(x) || !TBY[x]) continue; line.add(x); stack.push(...TBY[x].parents); }
+  for (const id of rep.lineage) line.add(id);
+  TREE_LINE = line;
+  TREE_LIVING = new Set((rep.tree && rep.tree.living) || []);
+}
+let TREE_LINE = new Set(), TREE_LIVING = new Set(), TREE_SCROLLED = false;
 function treeView() {
-  const rep = REP, lineSet = new Set(rep.lineage);
-  let shown = rep.bots.filter(b => MODE === "all" ? true : MODE === "line" ? lineSet.has(b.id)
-    : (b.children > 0 || b.alive_until > b.gen || b.finalist || lineSet.has(b.id) || b.gen === 0));
-  const gens = rep.generations.length, colW = MODE === "line" ? 46 : 24, rowH = MODE === "all" ? 5 : 9, L = 40, T = 22;
+  const lineSet = TREE_LINE;
+  let shown = TNODES.filter(b => MODE === "all" ? true : MODE === "line" ? lineSet.has(b.id)
+    : (b.children > 0 || b.alive_until > b.gen || b.finalist || lineSet.has(b.id) || TREE_LIVING.has(b.id)));
+  if (!shown.length) shown = TNODES;
+  const g0 = Math.min(...shown.map(b => b.gen)), g1 = Math.max(...shown.map(b => Math.max(b.gen, b.alive_until)));
+  const gens = g1 - g0 + 1, colW = MODE === "line" ? 46 : MODE === "all" ? 18 : 24, rowH = MODE === "all" ? 5 : 9, L = 40, T = 22;
   const byGen = {};
   for (const b of shown) (byGen[b.gen] ||= []).push(b);
-  const famIdx = Object.fromEntries(rep.meta.families.map((f, i) => [f, i]));
-  const pos = {};
+  const famIdx = Object.fromEntries(REP.meta.families.map((f, i) => [f, i]));
+  const pos = {}, X = gen => L + (gen - g0) * colW;
   let maxRows = 1;
   for (const [gen, list] of Object.entries(byGen)) {
     list.sort((a, b) => famIdx[a.family] - famIdx[b.family] || b.fitness - a.fitness);
-    list.forEach((b, i) => pos[b.id] = [L + gen * colW, T + i * rowH + 6]);
+    list.forEach((b, i) => pos[b.id] = [X(+gen), T + i * rowH + 6]);
     maxRows = Math.max(maxRows, list.length);
   }
   const W = L + gens * colW + 20, H = T + maxRows * rowH + 20, svg = $("#tree");
   svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  const fmin = Math.min(...shown.map(b => b.fitness)), fmax = Math.max(...shown.map(b => b.fitness));
+  let fmin = Infinity, fmax = -Infinity;
+  for (const b of shown) { fmin = Math.min(fmin, b.fitness); fmax = Math.max(fmax, b.fitness); }
   const norm = f => fmax > fmin ? (f - fmin) / (fmax - fmin) : 1;
-  let edges = "", life = "", nodes = "", heads = "";
-  for (let gidx = 0; gidx < gens; gidx += Math.max(1, Math.ceil(gens / 20)))
-    heads += `<text x="${L + gidx * colW}" y="12" fill="${css("--dim")}" font-size="9" text-anchor="middle">G${gidx + GOFF}</text>`;
+  const edges = [], life = [], nodes = [];
+  let heads = "";
+  const step = Math.max(1, Math.ceil(gens / Math.max(8, Math.floor(W / 90))));
+  for (let gg = g0; gg <= g1; gg += step) heads += `<text x="${X(gg)}" y="12" fill="${css("--dim")}" font-size="9" text-anchor="middle">G${gg}</text>`;
+  for (const run of (REP.tree && REP.tree.runs) || []) if (run.from_gen > g0 && run.from_gen <= g1)
+    heads += `<line x1="${X(run.from_gen)}" x2="${X(run.from_gen)}" y1="16" y2="${H}" stroke="${css("--line-2")}" stroke-dasharray="2 4"/>`;
+  const gold = css("--gold");
   for (const b of shown) {
     const [cx, cy] = pos[b.id];
-    if (b.alive_until > b.gen) life += `<line x1="${cx}" y1="${cy}" x2="${L + b.alive_until * colW}" y2="${cy}" stroke="${famColor(b.family)}" stroke-width="${lineSet.has(b.id) ? 3 : 2}" opacity="${lineSet.has(b.id) ? .9 : .35}"/>`;
+    if (b.alive_until > b.gen) life.push(`<line x1="${cx}" y1="${cy}" x2="${X(b.alive_until)}" y2="${cy}" stroke="${famColor(b.family)}" stroke-width="${lineSet.has(b.id) ? 3 : 2}" opacity="${lineSet.has(b.id) ? .9 : .35}"/>`);
     for (const p of b.parents) {
       if (!pos[p]) continue;
-      const [px, py] = pos[p], hot = lineSet.has(b.id) && lineSet.has(p);
-      const mx = (px + cx) / 2;
-      edges += `<path d="M${px},${py} C${mx},${py} ${mx},${cy} ${cx},${cy}" fill="none" stroke="${hot ? css("--gold") : famColor(b.family)}" stroke-width="${hot ? 2.2 : .6}" opacity="${hot ? .95 : .22}"/>`;
+      const [px, py] = pos[p], hot = lineSet.has(b.id) && lineSet.has(p), mx = (px + cx) / 2;
+      edges.push(`<path d="M${px},${py} C${mx},${py} ${mx},${cy} ${cx},${cy}" fill="none" stroke="${hot ? gold : famColor(b.family)}" stroke-width="${hot ? 2.2 : .6}" opacity="${hot ? .95 : .22}"/>`);
     }
   }
   for (const b of shown) {
-    const [cx, cy] = pos[b.id], dead = b.children === 0 && b.alive_until === b.gen && !b.champion;
+    const [cx, cy] = pos[b.id], dead = b.children === 0 && b.alive_until === b.gen && !b.champion && !TREE_LIVING.has(b.id);
     const r = (MODE === "all" ? 1.4 : 2.2) + norm(b.fitness) * (MODE === "all" ? 1.8 : 3.2);
-    const ring = b.champion ? `<circle cx="${cx}" cy="${cy}" r="${r + 4}" fill="none" stroke="${css("--gold")}" stroke-width="2"/>` :
-      lineSet.has(b.id) ? `<circle cx="${cx}" cy="${cy}" r="${r + 2}" fill="none" stroke="${css("--gold")}" stroke-width="1.2"/>` : "";
-    nodes += `${ring}<circle data-id="${b.id}" cx="${cx}" cy="${cy}" r="${r}" fill="${famColor(b.family)}" opacity="${dead ? .25 : b.passes ? 1 : .6}" style="cursor:pointer"><title>${b.id} · ${FAM[b.family]} · train ${pct(b.t.wr)} n=${b.t.n} ${r3(b.t.er)}</title></circle>`;
-    if (b.id === SEL) nodes += `<circle cx="${cx}" cy="${cy}" r="${r + 6}" fill="none" stroke="${css("--fg")}" stroke-width="1.5"/>`;
+    const ring = b.champion ? `<circle cx="${cx}" cy="${cy}" r="${r + 4}" fill="none" stroke="${gold}" stroke-width="2"/>` :
+      lineSet.has(b.id) ? `<circle cx="${cx}" cy="${cy}" r="${r + 2}" fill="none" stroke="${gold}" stroke-width="1.2"/>` : "";
+    nodes.push(`${ring}<circle data-id="${b.id}" cx="${cx}" cy="${cy}" r="${r}" fill="${famColor(b.family)}" opacity="${dead ? .25 : b.passes ? 1 : .6}" style="cursor:pointer"><title>${b.id} · ${FAM[b.family]} · train ${pct(b.t.wr)} n=${b.t.n} ${r3(b.t.er)}</title></circle>`);
+    if (b.id === SEL) nodes.push(`<circle cx="${cx}" cy="${cy}" r="${r + 6}" fill="none" stroke="${css("--fg")}" stroke-width="1.5"/>`);
   }
-  svg.innerHTML = heads + edges + life + nodes;
+  svg.innerHTML = heads + edges.join("") + life.join("") + nodes.join("");
   for (const [id, btn] of [["surv", "#show-surv"], ["all", "#show-all"], ["line", "#show-line"]]) $(btn).setAttribute("aria-pressed", MODE === id);
+  const info = $("#tree-info");
+  if (info) info.textContent = REP.tree ? `${TNODES.length.toLocaleString()} bots on file over generations ${g0}–${g1}` +
+    (REP.tree.pruned ? ` · ${REP.tree.pruned.toLocaleString()} long-extinct dead ends folded away` : "") : "";
+  if (!TREE_SCROLLED) { const sc = svg.closest(".scroll"); if (sc) sc.scrollLeft = sc.scrollWidth; TREE_SCROLLED = true; }
 }
 
 function mrow(name, m) {
   if (!m || !m.trades) return `<dt>${name}</dt><dd>no trades</dd>`;
-  return `<dt>${name}</dt><dd>${pct(m.win_rate)} of ${m.trades}, <span class="${cls(m.exp_r)}">${r3(m.exp_r)}</span>, PF ${m.pf.toFixed(2)}</dd>`;
+  return `<dt>${name}</dt><dd>${pct(m.win_rate)} of ${m.trades}, <span class="${cls(m.exp_r)}">${r3(m.exp_r)}</span>${m.pf != null ? ", PF " + m.pf.toFixed(2) : ""}</dd>`;
 }
 function showBot(id) {
-  SEL = id; const b = BY[id]; if (!b) return;
+  const n = TBY[id], full = BY[id];
+  if (!n && !full) return;
+  SEL = id;
+  const b = Object.assign({}, full || {}, n || {});  // tree node wins for birth, parents and lifespan
+  if (full) for (const k of ["train", "validate", "holdout", "genes", "about", "mutations"]) if (full[k] != null) b[k] = full[k];
+  if (!n) { b.gen = full.gen + GOFF; b.alive_until = full.alive_until + GOFF; }
   const tags = [b.champion && `<span class="tag gold">champion</span>`, b.finalist && `<span class="tag">finalist</span>`,
-    b.on_champion_line && !b.champion && `<span class="tag gold">ancestor</span>`, b.passes ? `<span class="tag">passes gates</span>` : `<span class="tag">fails gates</span>`].filter(Boolean).join("");
-  const born = b.how === "textbook" ? `Generation ${GOFF}, textbook version` : b.how === "random" ? `Generation ${GOFF}, random genes` :
-    b.how === "checkpoint" ? `Generation ${GOFF}, carried over from the last run's checkpoint` :
-    `Generation ${b.gen + GOFF}, by ${b.how} from ` + b.parents.map(p => `<button class="link" data-go="${p}">${p}</button>`).join(" × ");
+    TREE_LINE.has(id) && !b.champion && `<span class="tag gold">ancestor</span>`, TREE_LIVING.has(id) && `<span class="tag">alive now</span>`,
+    b.passes ? `<span class="tag">passes gates</span>` : `<span class="tag">fails gates</span>`].filter(Boolean).join("");
+  const born = b.how === "textbook" ? `Generation ${b.gen}, textbook version` : b.how === "random" ? `Generation ${b.gen}, random genes` :
+    b.how === "checkpoint" ? `Generation ${b.gen}, carried over from a checkpoint` :
+    `Generation ${b.gen}, by ${b.how} from ` + (b.parents.length ? b.parents.map(p => `<button class="link" data-go="${p}">${p}</button>`).join(" × ") : "ancestors no longer on file");
   const genes = b.genes ? Object.entries(b.genes).filter(([k]) => k !== "family").map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(Array.isArray(v) ? v.join(" ") : v)}</dd>`).join("") : "";
-  const kids = REP.bots.filter(x => x.parents.includes(id)).slice(0, 30);
+  const kids = TNODES.filter(x => x.parents.includes(id)).slice(0, 30);
+  const tr = b.train || (b.t ? { trades: b.t.n, win_rate: b.t.wr, exp_r: b.t.er, pf: b.t.pf } : null);
   $("#detail").innerHTML = `<h3 style="color:${famColor(b.family)}">${b.id}</h3>${tags}
     <div class="about">${esc(b.about || FAM[b.family])}</div>
     <div>${born}</div>
     ${b.mutations && b.mutations.length ? `<div style="margin-top:6px;color:var(--dim)">Mutations at birth</div><ul>${b.mutations.map(m => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
-    <dl>${mrow("Train", b.train || { trades: b.t.n, win_rate: b.t.wr, exp_r: b.t.er, pf: b.t.pf })}${b.validate ? mrow("Validate", b.validate) : ""}${b.holdout ? mrow("Holdout", b.holdout) : ""}
-      <dt>Reward:risk</dt><dd>${rrOf(b)}</dd><dt>Fitness</dt><dd>${b.fitness.toFixed(3)}</dd><dt>Lived</dt><dd>G${b.gen + GOFF}–G${b.alive_until + GOFF}</dd><dt>Children</dt><dd>${b.children}</dd></dl>
-    ${kids.length ? `<div style="color:var(--dim)">Children</div><div>${kids.map(k => `<button class="link" data-go="${k.id}">${k.id}</button>`).join(" ")}</div>` : `<div class="note">Dead end: no children.</div>`}
+    <dl>${tr ? mrow("Train (latest)", tr) : ""}${b.validate ? mrow("Validate", b.validate) : ""}${b.holdout ? mrow("Holdout", b.holdout) : ""}
+      <dt>Reward:risk</dt><dd>${rrOf(b)}</dd><dt>Fitness</dt><dd>${b.fitness.toFixed(3)}</dd><dt>Lived</dt><dd>G${b.gen}–G${b.alive_until}</dd><dt>Children</dt><dd>${b.children}</dd></dl>
+    ${kids.length ? `<div style="color:var(--dim)">Children</div><div>${kids.map(k => `<button class="link" data-go="${k.id}">${k.id}</button>`).join(" ")}</div>` : `<div class="note">${TREE_LIVING.has(id) ? "Alive: no children yet." : "Dead end: no children."}</div>`}
     ${genes ? `<div style="margin-top:8px;color:var(--dim)">Genes</div><dl>${genes}</dl>` : ""}`;
   treeView();
 }
@@ -393,10 +441,10 @@ function render(rep) {
     splitCard("Holdout (never seen)", c.holdout, d.holdout, goal, true);
   $("#lines").innerHTML = [`Champion ${c.id}: ${c.about}`, ...v.lines].map(x => `<li>${esc(x)}</li>`).join("");
   $("#fam-legend").innerHTML = m.families.map(f => `<span><i style="background:${famColor(f)}"></i>${FAM[f]}</span>`).join("");
-  evoChart(rep); treeView(); arena(rep);
+  buildTree(rep); evoChart(rep); treeView(); arena(rep);
   // bloodline
-  const line = rep.lineage.map(id => BY[id]).filter(Boolean).sort((a, b) => a.gen - b.gen);
-  $("#chain").innerHTML = line.map(b => `<div><button class="link" data-go="${b.id}">${b.id}</button><span><span style="color:${famColor(b.family)}">${FAM[b.family]}</span> · ${b.how}${b.mutations && b.mutations.length ? ": " + esc(b.mutations.join(", ")) : ""} · train ${pct(b.t.wr)} n=${b.t.n} <span class="${cls(b.t.er)}">${r3(b.t.er)}</span></span></div>`).join("");
+  const line = [...TREE_LINE].map(id => TBY[id]).filter(Boolean).sort((a, b) => a.gen - b.gen);
+  $("#chain").innerHTML = line.map(b => `<div><button class="link" data-go="${b.id}">${b.id}</button><span>G${b.gen} · <span style="color:${famColor(b.family)}">${FAM[b.family]}</span> · ${b.how}${b.mutations && b.mutations.length ? ": " + esc(b.mutations.join(", ")) : ""} · train ${pct(b.t.wr)} n=${b.t.n} <span class="${cls(b.t.er)}">${r3(b.t.er)}</span></span></div>`).join("");
   // finalists
   const mm = x => !x || !x.trades ? "<td>-</td><td>-</td><td>-</td>" : `<td>${pct(x.win_rate)}</td><td>${x.trades}</td><td class="${cls(x.exp_r)}">${r3(x.exp_r)}</td>`;
   $("#finalists").innerHTML = `<tr><th>Bot</th><th class="l">Strategy</th><th>RR</th><th>Train WR</th><th>n</th><th>R/trade</th><th>Val WR</th><th>n</th><th>R/trade</th><th>Holdout WR</th><th>n</th><th>R/trade</th></tr>` +
@@ -570,11 +618,43 @@ function arena(rep) {
   $("#a-speed").onclick = () => { A.speed = A.speed >= 8 ? 1 : A.speed * 2; $("#a-speed").textContent = `Speed ${A.speed}×`; };
   $("#a-scrub").oninput = e => arenaGo(+e.target.value);
   $("#a-final").onclick = () => arenaGo(A.rounds.length - 2);
-  addEventListener("resize", drawFan);
-  requestAnimationFrame(arenaTick);
+  if (!A.started) { A.started = true; addEventListener("resize", drawFan); requestAnimationFrame(arenaTick); }
 }
 
-load().then(render).catch(err => { $("#headline").textContent = err.message; $("#headline").className = "headline no"; });
+// ---------------- live feed ----------------
+// The breeder runs on a schedule and publishes each run to a data branch (rep.meta.live lists where).
+// The page checks for a newer run every minute and, when one lands, replays its new generations.
+const LIVE = { ok: null, last: 0, busy: false };
+async function liveFetch(file) {
+  for (const base of (REP && REP.meta.live && REP.meta.live.bases) || []) {
+    try { const r = await fetch(base + file + "?t=" + Date.now(), { cache: "no-store" }); if (r.ok) return await r.json(); } catch (e) {}
+  }
+  return null;
+}
+function liveBadge() {
+  const e = $("#live"), lv = REP && REP.meta.live;
+  if (!lv) { e.hidden = true; return; }
+  e.hidden = false;
+  const when = new Date(REP.created), mins = Math.round((Date.now() - when) / 60000);
+  const ago = mins < 1 ? "just now" : mins < 120 ? mins + " min ago" : Math.round(mins / 60) + " h ago";
+  if (LIVE.ok) { e.className = "live on"; e.innerHTML = `<i></i>Live · last run ${ago} · every ${lv.every_min || 15} min`; }
+  else if (LIVE.ok === false) { e.className = "live"; e.textContent = `Snapshot · run ${ago} · live feed unreachable from here`; }
+  else { e.className = "live"; e.textContent = `Checking live feed…`; }
+}
+async function livePoll() {
+  if (LIVE.busy || !REP || !REP.meta.live) return liveBadge();
+  LIVE.busy = true;
+  try {
+    const st = await liveFetch("status.json");
+    LIVE.ok = !!st;
+    if (st && st.created && st.created > REP.created) {
+      const rep = await liveFetch("latest.json");
+      if (rep && rep.created > REP.created) { TREE_SCROLLED = false; render(rep); }
+    }
+  } finally { LIVE.busy = false; liveBadge(); }
+}
+load().then(rep => { render(rep); livePoll(); setInterval(livePoll, 60000); setInterval(liveBadge, 30000); })
+  .catch(err => { $("#headline").textContent = err.message; $("#headline").className = "headline no"; });
 </script>
 </body>
 </html>
