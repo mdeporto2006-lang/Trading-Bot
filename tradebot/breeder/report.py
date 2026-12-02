@@ -120,6 +120,16 @@ def build(main: Breeder, sel: dict, seeds: list[dict], null: dict | None, meta: 
     gens = main.generations  # each keeps its population list: the arena replays it
     acct = meta.get("account")
     v = verdict(champ, main.opts.target_win_rate, main.min_hold, null, acct)
+    ckm = meta.get("checkpoint")
+    if ckm and ckm.get("continued"):
+        g0, g1 = ckm["gen_offset"], ckm["gen_offset"] + main.opts.generations
+        v["lines"].insert(0, f"Continued from the last run's checkpoint: this run bred generations {g0}–{g1} on top of "
+                             f"the {g0} already bred. The bloodlines trained on days up to {ckm['bred_through']}, so "
+                             "validate and holdout only use days after that. More generations always push the train "
+                             "numbers up; only the holdout shows whether the bots actually got better.")
+    elif ckm:
+        v["lines"].insert(0, "First run of this bloodline: bred from textbook and random bots. Its final population is "
+                             "saved as a checkpoint, and the next run continues breeding from it.")
     textbook = [{"id": b["id"], "family": b["family"], "about": b["about"], "train": b["train"],
                  "validate": b.get("validate"), "holdout": b.get("holdout")}
                 for b in main.bots.values() if b["how"] == "textbook"]
@@ -127,6 +137,7 @@ def build(main: Breeder, sel: dict, seeds: list[dict], null: dict | None, meta: 
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "meta": meta | {"days": main.days(), "min_trades": {"train": main.opts.min_trades,
                                                              "validate": main.min_val, "holdout": main.min_hold},
+                        "gen_offset": main.gen_offset,
                         "options": {k: x for k, x in main.opts.__dict__.items()
                                     if x is not None or k not in ("risk_usd", "account")},
                         "contracts": {s: c.__dict__ for s, c in CONTRACTS.items() if s in main.universe},

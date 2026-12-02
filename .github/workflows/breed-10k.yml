@@ -34,6 +34,8 @@ on:
 permissions:
   contents: write  # to save the latest run under docs/breeder-10k/
 
+concurrency: breed-10k  # one run at a time: each continues from the last one's checkpoint
+
 jobs:
   breed:
     runs-on: ubuntu-latest
@@ -59,7 +61,7 @@ jobs:
           set -o pipefail
           python -m tradebot breed --source yahoo --interval "$INTERVAL" --generations "$GENS" \
             --population "$POP" --seeds "$SEEDS" --account "$ACCOUNT" --risk "$RISK" \
-            --hall docs/breeder-10k/hall_of_fame.json \
+            --hall docs/breeder-10k/hall_of_fame.json --checkpoint docs/breeder-10k/checkpoint.json \
             --out breeder_runs_10k 2> >(tee breed.log >&2)
       - name: Job summary
         if: always()

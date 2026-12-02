@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from dataclasses import replace
 
-from . import hall
+from . import checkpoint, hall
 from .contracts import UNIVERSE
 from .data import fetch_yahoo, shuffled, synthetic
 from .evolve import Breeder, BreedOptions
@@ -57,6 +57,8 @@ def add_parser(sub) -> None:
                    help="$10k lab: dollars risked per trade; trades are sized in whole contracts to fit (1R = this)")
     p.add_argument("--hall", default=None,
                    help="hall of fame file: keeps every run's champion and re-tests them all on this run's data")
+    p.add_argument("--checkpoint", default=None,
+                   help="checkpoint file: continue breeding from the last run's population, then save this run's")
     p.add_argument("--cache", default="backtest_cache/futures")
     p.add_argument("--out", default="breeder_runs")
 
@@ -83,10 +85,16 @@ def run_breed(args) -> None:
         sys.exit("--account and --risk go together (for example --account 10000 --risk 100)")
     opts = BreedOptions(population=args.population, generations=args.generations, min_trades=args.min_trades,
                         target_win_rate=args.target, risk_usd=args.risk, account=args.account)
+    ck = checkpoint.load(args.checkpoint) if args.checkpoint else None
+    offset = ck["generations_total"] if ck else 0
+    if ck:
+        say(f"Continuing from checkpoint: {offset} generations bred so far, ancestors trained through "
+            f"{ck['bred_through']}; validate and holdout use only later days")
     runs = []
     for k in range(args.seeds):
         say(f"--- breeding run {k + 1}/{args.seeds} (seed {k + 1}) ---")
-        b = Breeder(data, replace(opts, seed=k + 1), progress=say)
+        b = Breeder(data, replace(opts, seed=k + 1), progress=say, start=checkpoint.starts(ck, k),
+                    gen_offset=offset, bred_through=ck["bred_through"] if ck else None)
         b.evolve()
         sel = b.select()
         runs.append((b, sel, _summ(b, sel, k + 1)))
@@ -109,7 +117,16 @@ def run_breed(args) -> None:
                                  if args.source == "synthetic" else [])}
     if args.risk:
         meta["account"] = {"start": args.account, "risk": args.risk, "max_qty": MAX_QTY}
+    if args.checkpoint:
+        meta["checkpoint"] = {"continued": bool(ck), "gen_offset": offset, "bred_through": ck["bred_through"] if ck else None,
+                              "history": (ck or {}).get("history", [])}
     rep = build(main, sel, [r[2] for r in runs], null, meta)
+    if args.checkpoint:
+        new = checkpoint.save(args.checkpoint, ck, [(k + 1, r[0]) for k, r in enumerate(runs)], rep["created"],
+                              args.generations)
+        rep["meta"]["checkpoint"]["generations_total"] = new["generations_total"]
+        rep["meta"]["checkpoint"]["history"] = new["history"]
+        say(f"Checkpoint saved: {new['generations_total']} generations in total ({args.checkpoint})")
     if args.hall:
         say(f"--- hall of fame: re-testing past champions ({args.hall}) ---")
         entries = hall.add(hall.load(args.hall), hall.entry_from_report(rep))

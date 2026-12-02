@@ -84,12 +84,21 @@ def _slim(m: dict, sized: bool = False) -> dict:
 
 class Breeder:
     def __init__(self, data: dict[str, list[Session]], opts: BreedOptions | None = None,
-                 universe: list[str] | None = None, progress=None):
+                 universe: list[str] | None = None, progress=None, start: list[dict] | None = None,
+                 gen_offset: int = 0, bred_through: str | None = None):
+        """start: genomes from a checkpoint (the last run's final population) to continue breeding.
+        gen_offset: generations already bred before this run (bot ids continue from there).
+        bred_through: the last day any checkpoint ancestor was trained on. Validate and holdout
+        only ever use days after it, so they stay days the whole bloodline has never seen."""
         self.data = data
         self.opts = opts or BreedOptions()
         self.universe = universe or sorted(s for s, ss in data.items() if ss)
         self.rng = random.Random(self.opts.seed)
         self.train, self.val, self.hold = (set(x) for x in split_days(data))
+        self.start, self.gen_offset, self.bred_through = start or [], gen_offset, bred_through
+        if bred_through:  # never judge a continued bloodline on days its ancestors trained on
+            self.val = {d for d in self.val if d.isoformat() > bred_through}
+            self.hold = {d for d in self.hold if d.isoformat() > bred_through}
         n_tr = max(1, len(self.train))
         tdays = sorted(self.train)
         self.train_sorted = [d.isoformat() for d in tdays]
@@ -119,7 +128,7 @@ class Breeder:
         if k in self.by_key:
             return None
         self._n += 1
-        bid = f"G{gen}-{self._n}"
+        bid = f"G{gen + self.gen_offset}-{self._n}"
         tr = self._run(g, self.train)
         m = metrics(tr)
         # Consistency: the bot must pass in BOTH halves of the train days, and
@@ -175,6 +184,13 @@ class Breeder:
         pop: list[str] = []
         for fam in gm.FAMILIES:
             bid = self._new_bot(gm.textbook(fam, self.rng, self.universe), 0, [], "textbook", [])
+            if bid:
+                pop.append(bid)
+        for g in self.start:  # checkpoint: carry the last run's population over
+            if len(pop) >= o.population:
+                break
+            g = dict(g, symbols=[x for x in g["symbols"] if x in self.universe] or list(self.universe[:1]))
+            bid = self._new_bot(g, 0, [], "checkpoint", [])
             if bid:
                 pop.append(bid)
         i = 0
