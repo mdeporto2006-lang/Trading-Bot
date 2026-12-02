@@ -170,3 +170,21 @@ def test_checkpoint_continues_breeding_and_keeps_holdout_after_ancestors(tmp_pat
     assert {gm.key(b["genes"]) for b in carried} <= {gm.key(g) for g in ck["runs"][0]["population"]}
     ck2 = checkpoint.save(path, ck, [(1, nxt)], "run2", 3)
     assert ck2["generations_total"] == 6 and [h["from_gen"] for h in ck2["history"]] == [0, 3]
+
+
+def test_rr_rule_raises_targets_and_skips_close_vwap_targets():
+    bars = [(100, 100.5, 99.9, 100.2), (100.2, 100.6, 100.1, 100.4), (100.4, 100.8, 100.3, 100.5),
+            (100.5, 100.6, 100.4, 100.5), (100.5, 100.6, 100.4, 100.5)] + [(100.5, 100.6, 100.4, 100.5)] * 70
+    t = simulate_session(_genes(target_r=0.5), _session(bars), min_rr=3.0)[0]
+    risk = t.entry - t.stop
+    assert abs((t.target - t.entry) - 3.0 * risk) < 0.25  # 0.5R target raised to 3R (tick rounding)
+    br = Breeder(synthetic(["ES=F"], days=12), BreedOptions(population=8, generations=1, min_trades=2, min_rr=3.0))
+    br.evolve()
+    assert all(b["genes"]["target_r"] >= 3.0 for b in br.bots.values())
+
+
+def test_win_bar_ranks_bots_that_meet_it_first():
+    hi = {"trades": 50, "wins": 31, "win_rate": 0.62, "exp_r": 0.1, "pf": 1.3}
+    lo = {"trades": 50, "wins": 25, "win_rate": 0.50, "exp_r": 0.9, "pf": 3.0}
+    assert fitness(hi, 30, True, 0.6) > fitness(lo, 30, True, 0.6)
+    assert fitness(hi, 30, True) < fitness(lo, 30, True)  # without the bar, expectancy can win

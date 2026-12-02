@@ -39,6 +39,11 @@ h2 { margin: 0 0 10px; font: 600 12px/1.2 var(--f-display); letter-spacing: .16e
 .panel { border: 1px solid var(--line); background: var(--panel); padding: 14px; min-width: 0; }
 .headline { font: 600 18px/1.35 var(--f-display); text-wrap: balance; margin: 0 0 6px; }
 .headline.no { color: var(--warn); } .headline.yes { color: var(--good); }
+.bar { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 0 0 10px; padding: 6px 10px;
+  border: 1px solid; font: 600 12px/1.3 var(--f-display); letter-spacing: .12em; text-transform: uppercase; }
+.bar.no { color: #ff6b78; border-color: rgba(255, 42, 61, .6); background: rgba(255, 42, 61, .1); }
+.bar.yes { color: var(--good); border-color: rgba(61, 255, 155, .5); background: rgba(61, 255, 155, .08); }
+.bar b { font-weight: 700; }
 .lines { margin: 8px 0 0; padding-left: 18px; color: var(--fg); max-width: 110ch; }
 .lines li { margin: 3px 0; }
 .splits { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-top: 12px; }
@@ -160,6 +165,7 @@ tr.champ td { background: rgba(255,211,107,.07); }
 
   <section class="panel" id="verdict">
     <h2>Verdict</h2>
+    <p class="bar" id="bar" hidden></p>
     <p class="headline" id="headline">Loading the latest breeding run…</p>
     <div class="splits" id="splits"></div>
     <ul class="lines" id="lines"></ul>
@@ -205,7 +211,7 @@ tr.champ td { background: rgba(255,211,107,.07); }
 
   <section class="panel" id="hall" hidden>
     <h2>Hall of fame: every run's champion, re-tested</h2>
-    <p class="note">Each run breeds from scratch, so every past champion is kept here and replayed with its exact genes on this run's data. <b>Since crowned</b> uses only the days after that champion's own data ended: days it has never seen, so that is the honest test of an old champion. <b>This run's holdout</b> lines it up with the new champion, but an old champion may have been bred on some of those days.</p>
+    <p class="note">Each run breeds from scratch, so every past champion is kept here and replayed with its exact genes on this run's data. <b>Since crowned</b> uses only the days after that champion's own data ended: days it has never seen, so that is the honest test of an old champion. <b>This run's holdout</b> lines it up with the new champion, but an old champion may have been bred on some of those days. Re-tests use this run's rules, so a champion crowned before the reward:risk rule is re-tested with its target raised to the minimum (its RR is shown in red).</p>
     <div class="scroll"><table id="hall-t"></table></div>
   </section>
 
@@ -307,7 +313,16 @@ function evoChart(rep) {
     <span class="note">Train-day scores only. They always climb: that is the breeder fitting the past, not proof of an edge.</span>`;
 }
 
-let REP, BY = {}, MODE = "surv", SEL = null, GOFF = 0;  // GOFF: generations bred before this run (checkpoint)
+let REP, BY = {}, MODE = "surv", SEL = null, GOFF = 0, MINRR = 0;
+// Planned reward:risk of a bot's target. Bots without stored genes fall back to their description.
+function rrOf(b) {
+  const g = b && b.genes;
+  if (g && g.family === "vwap_revert" && g.target_mode === "vwap") return MINRR ? `VWAP ≥1:${MINRR}` : "VWAP";
+  let r = g ? g.target_r : (((b && b.about) || "").match(/([\d.]+)R target/) || [])[1];
+  if (r == null) return ((b && b.about) || "").includes("target VWAP") ? (MINRR ? `VWAP ≥1:${MINRR}` : "VWAP") : "-";
+  r = Math.max(+r, MINRR || 0);
+  return "1:" + (+r.toFixed(2));
+}  // GOFF: generations bred before this run (checkpoint)
 function treeView() {
   const rep = REP, lineSet = new Set(rep.lineage);
   let shown = rep.bots.filter(b => MODE === "all" ? true : MODE === "line" ? lineSet.has(b.id)
@@ -370,21 +385,23 @@ function showBot(id) {
     <div>${born}</div>
     ${b.mutations && b.mutations.length ? `<div style="margin-top:6px;color:var(--dim)">Mutations at birth</div><ul>${b.mutations.map(m => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
     <dl>${mrow("Train", b.train || { trades: b.t.n, win_rate: b.t.wr, exp_r: b.t.er, pf: b.t.pf })}${b.validate ? mrow("Validate", b.validate) : ""}${b.holdout ? mrow("Holdout", b.holdout) : ""}
-      <dt>Fitness</dt><dd>${b.fitness.toFixed(3)}</dd><dt>Lived</dt><dd>G${b.gen + GOFF}–G${b.alive_until + GOFF}</dd><dt>Children</dt><dd>${b.children}</dd></dl>
+      <dt>Reward:risk</dt><dd>${rrOf(b)}</dd><dt>Fitness</dt><dd>${b.fitness.toFixed(3)}</dd><dt>Lived</dt><dd>G${b.gen + GOFF}–G${b.alive_until + GOFF}</dd><dt>Children</dt><dd>${b.children}</dd></dl>
     ${kids.length ? `<div style="color:var(--dim)">Children</div><div>${kids.map(k => `<button class="link" data-go="${k.id}">${k.id}</button>`).join(" ")}</div>` : `<div class="note">Dead end: no children.</div>`}
     ${genes ? `<div style="margin-top:8px;color:var(--dim)">Genes</div><dl>${genes}</dl>` : ""}`;
   treeView();
 }
 
 function render(rep) {
-  REP = rep; BY = Object.fromEntries(rep.bots.map(b => [b.id, b])); GOFF = rep.meta.gen_offset || 0;
+  REP = rep; BY = Object.fromEntries(rep.bots.map(b => [b.id, b])); GOFF = rep.meta.gen_offset || 0; MINRR = rep.meta.min_rr || 0;
   if (rep.meta.account) { ACCT = rep.meta.account.start; RISK = rep.meta.account.risk; }
   $("#acct-tag").textContent = ACCT >= 1000 ? "$" + Math.round(ACCT / 1000) + "K" : money(ACCT);
   $("#a-acct").textContent = money(ACCT); $("#a-risk").textContent = money(RISK);
   for (const f of rep.finalists) BY[f.id] = Object.assign(BY[f.id] || {}, f);
   BY[rep.champion.id] = Object.assign(BY[rep.champion.id] || {}, rep.champion);
   const m = rep.meta, d = m.days, c = rep.champion, goal = m.options.target_win_rate, v = rep.verdict;
-  $("#meta").textContent = `${m.source} ${m.interval}-min bars · ${m.symbols.map(s => s.replace("=F", "")).join(" ")} · ${m.sessions} sessions ${m.first_day} → ${m.last_day} · ${rep.bots.length} bots, ${GOFF ? `generations ${GOFF}–${GOFF + rep.generations.length - 1} (continued from checkpoint)` : rep.generations.length - 1 + " generations"} · ${money(ACCT)} account, ${money(RISK)} risk a trade · run ${rep.created.slice(0, 16).replace("T", " ")} UTC`;
+  $("#meta").textContent = `${m.source} ${m.interval}-min bars · ${m.symbols.map(s => s.replace("=F", "")).join(" ")} · ${m.sessions} sessions ${m.first_day} → ${m.last_day} · ${rep.bots.length} bots, ${GOFF ? `generations ${GOFF}–${GOFF + rep.generations.length - 1} (continued from checkpoint)` : rep.generations.length - 1 + " generations"} · ${money(ACCT)} account, ${money(RISK)} risk a trade ${MINRR ? ` · min reward:risk 1:${MINRR}` : ""} · run ${rep.created.slice(0, 16).replace("T", " ")} UTC`;
+  if (v.bar) { const e = $("#bar"); e.hidden = false; e.className = "bar " + (v.bar.passed ? "yes" : "no");
+    e.innerHTML = `<span>Your bar: ${esc(v.bar.text)}</span><b>${v.bar.passed ? "Passed" : "Not met"}</b>`; }
   $("#headline").textContent = v.headline; $("#headline").className = "headline " + (v.reached ? "yes" : "no");
   const sk = k => c.skipped && c.skipped[k] ? Object.values(c.skipped[k]).reduce((a, b) => a + b, 0) : (c.skipped ? 0 : null);
   $("#splits").innerHTML = splitCard("Train (bred on)", c.train, d.train, goal, false, sk("train")) + splitCard("Validate (picked on)", c.validate, d.validate, goal, false, sk("validate")) +
@@ -397,8 +414,8 @@ function render(rep) {
   $("#chain").innerHTML = line.map(b => `<div><button class="link" data-go="${b.id}">${b.id}</button><span><span style="color:${famColor(b.family)}">${FAM[b.family]}</span> · ${b.how}${b.mutations && b.mutations.length ? ": " + esc(b.mutations.join(", ")) : ""} · train ${pct(b.t.wr)} n=${b.t.n} <span class="${cls(b.t.er)}">${r3(b.t.er)}</span></span></div>`).join("");
   // finalists
   const mm = x => !x || !x.trades ? `<td>-</td><td>0</td><td>${money(ACCT)}</td>` : `<td>${pct(x.win_rate)}</td><td>${x.trades}</td><td class="${cls(x.total_usd)}">${money(ACCT + x.total_usd)}</td>`;
-  $("#finalists").innerHTML = `<tr><th>Bot</th><th class="l">Strategy</th><th>Train WR</th><th>n</th><th>Balance</th><th>Val WR</th><th>n</th><th>Balance</th><th>Holdout WR</th><th>n</th><th>Balance</th></tr>` +
-    rep.finalists.map(f => `<tr class="${f.champion ? "champ" : ""}"><td><button class="link" data-go="${f.id}">${f.id}</button>${f.champion ? " ★" : ""}</td><td class="l" style="color:${famColor(f.family)}">${FAM[f.family]}</td>${mm(f.train)}${mm(f.validate)}${mm(f.holdout)}</tr>`).join("");
+  $("#finalists").innerHTML = `<tr><th>Bot</th><th class="l">Strategy</th><th>RR</th><th>Train WR</th><th>n</th><th>Balance</th><th>Val WR</th><th>n</th><th>Balance</th><th>Holdout WR</th><th>n</th><th>Balance</th></tr>` +
+    rep.finalists.map(f => `<tr class="${f.champion ? "champ" : ""}"><td><button class="link" data-go="${f.id}">${f.id}</button>${f.champion ? " ★" : ""}</td><td class="l" style="color:${famColor(f.family)}">${FAM[f.family]}</td><td>${rrOf(f)}</td>${mm(f.train)}${mm(f.validate)}${mm(f.holdout)}</tr>`).join("");
   // seeds, null, textbook
   let rows = `<tr><th>Run</th><th class="l">Strategy</th><th>Train WR</th><th>n</th><th>Balance</th><th>Val WR</th><th>n</th><th>Balance</th><th>Holdout WR</th><th>n</th><th>Balance</th></tr>`;
   for (const s of rep.seeds || []) rows += `<tr><td>Seed ${s.seed}${s.id === c.id ? " ★" : ""}</td><td class="l" style="color:${famColor(s.family)}">${FAM[s.family]}</td>${mm(s.train)}${mm(s.validate)}${mm(s.holdout)}</tr>`;
@@ -409,11 +426,11 @@ function render(rep) {
   if (hof.length) {
     $("#hall").hidden = false;
     const unit = typeof ACCT !== "undefined" ? "Balance" : "R/trade";
-    $("#hall-t").innerHTML = `<tr><th></th><th></th><th></th><th colspan="3" class="l">Holdout when crowned</th><th></th><th colspan="3" class="l">New days only</th><th colspan="3" class="l">This run's holdout</th></tr>
-      <tr><th>Champion</th><th class="l">Strategy</th><th class="l">Crowned</th><th>WR</th><th>n</th><th>${unit}</th><th class="l">Since crowned</th><th>WR</th><th>n</th><th>${unit}</th><th>WR</th><th>n</th><th>${unit}</th></tr>` +
+    $("#hall-t").innerHTML = `<tr><th></th><th></th><th></th><th></th><th colspan="3" class="l">Holdout when crowned</th><th></th><th colspan="3" class="l">New days only</th><th colspan="3" class="l">This run's holdout</th></tr>
+      <tr><th>Champion</th><th class="l">Strategy</th><th>RR</th><th class="l">Crowned</th><th>WR</th><th>n</th><th>${unit}</th><th class="l">Since crowned</th><th>WR</th><th>n</th><th>${unit}</th><th>WR</th><th>n</th><th>${unit}</th></tr>` +
       [...hof].reverse().map(e => {
         const now = e.now || {}, mine = e.crowned === rep.created;
-        return `<tr class="${mine ? "champ" : ""}"><td>${esc(e.id)}${mine ? " ★" : ""}</td><td class="l" style="color:${famColor(e.family)}" title="${esc(e.about)}">${FAM[e.family] || esc(e.family)}</td>
+        return `<tr class="${mine ? "champ" : ""}"><td>${esc(e.id)}${mine ? " ★" : ""}</td><td class="l" style="color:${famColor(e.family)}" title="${esc(e.about)}">${FAM[e.family] || esc(e.family)}</td><td class="${MINRR && !(e.genes.family === "vwap_revert" && e.genes.target_mode === "vwap") && e.genes.target_r < MINRR ? "neg" : ""}" title="${MINRR ? "Its own target. Re-tested under this run's rules: targets below 1:" + MINRR + " are raised to it" : ""}">${e.genes.family === "vwap_revert" && e.genes.target_mode === "vwap" ? "VWAP" : "1:" + (+e.genes.target_r.toFixed(2))}</td>
           <td class="l">${esc(e.crowned.slice(0, 10))}${(e.times_crowned || 1) > 1 ? " ×" + e.times_crowned : ""}</td>${mm(e.at_crowning && e.at_crowning.holdout)}
           <td class="l">${now.since_days ? now.since_days + " days" : mine ? "this run" : "no new days yet"}</td>${now.since_days ? mm(now.since) : "<td>-</td><td>-</td><td>-</td>"}${mm(now.holdout)}</tr>`;
       }).join("");

@@ -55,6 +55,10 @@ def add_parser(sub) -> None:
                    help="$10k lab: starting balance in dollars (needs --risk). Results are shown as an account.")
     p.add_argument("--risk", type=float, default=None,
                    help="$10k lab: dollars risked per trade; trades are sized in whole contracts to fit (1R = this)")
+    p.add_argument("--require-win-rate", action="store_true",
+                   help="make --target a hard bar: bots at or above it outrank all others, and the verdict is pass/fail")
+    p.add_argument("--min-rr", type=float, default=None,
+                   help="reward-to-risk rule: every trade's target at least this many times its risk (2 = 1:2)")
     p.add_argument("--hall", default=None,
                    help="hall of fame file: keeps every run's champion and re-tests them all on this run's data")
     p.add_argument("--checkpoint", default=None,
@@ -84,7 +88,8 @@ def run_breed(args) -> None:
     if (args.account is None) != (args.risk is None):
         sys.exit("--account and --risk go together (for example --account 10000 --risk 100)")
     opts = BreedOptions(population=args.population, generations=args.generations, min_trades=args.min_trades,
-                        target_win_rate=args.target, risk_usd=args.risk, account=args.account)
+                        target_win_rate=args.target, risk_usd=args.risk, account=args.account, min_rr=args.min_rr,
+                        win_bar=args.require_win_rate)
     ck = checkpoint.load(args.checkpoint) if args.checkpoint else None
     offset = ck["generations_total"] if ck else 0
     if ck:
@@ -115,6 +120,14 @@ def run_breed(args) -> None:
             "sessions": len(days), "first_day": days[0].isoformat(), "last_day": days[-1].isoformat(),
             "warnings": warns + (["SYNTHETIC DATA: made-up prices. Says nothing about real markets."]
                                  if args.source == "synthetic" else [])}
+    if args.min_rr:
+        meta["warnings"] = [f"Reward-to-risk rule 1:{args.min_rr:g}: every trade aims for at least {args.min_rr:g}× what it risks "
+                 + (f"(risk ${args.risk:,.0f}, aim for ${args.risk * args.min_rr:,.0f}+). " if args.risk else "")
+                 + "Targets below that are raised; a VWAP target that "
+                 "is too close means no trade. Breakeven, trailing and time stops can still close a trade early. "
+                 f"With a 1:{args.min_rr:g} target a bot breaks even at about a {100 / (1 + args.min_rr):.0f}% win rate, "
+                 "so win rates are lower than in tiny-target bots; profit per trade is what matters."] + meta["warnings"]
+        meta["min_rr"] = args.min_rr
     if args.risk:
         meta["account"] = {"start": args.account, "risk": args.risk, "max_qty": MAX_QTY}
     if args.checkpoint:

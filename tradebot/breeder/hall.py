@@ -12,7 +12,9 @@ run's data:
   shares most of its days with the old one, and the old champion was bred on
   some of them. The since-crowned number is the honest one for an old champion.
 
-Nothing in the hall feeds back into breeding or picking the new champion.
+Re-tests use the current run's rules: with a reward:risk minimum, an older
+champion's smaller target is raised to it. Nothing in the hall feeds back
+into breeding or picking the new champion.
 """
 
 from __future__ import annotations

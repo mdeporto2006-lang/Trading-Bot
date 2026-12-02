@@ -60,6 +60,8 @@ class BreedOptions:
     target_win_rate: float = 0.60
     risk_usd: float | None = None  # $10k lab: dollars risked per trade (sized in whole contracts); None = 1 contract
     account: float | None = None  # $10k lab: starting balance, for the report only (no compounding)
+    min_rr: float | None = None  # reward-to-risk rule: every target at least this many R (2.0 = 1:2); None = off
+    win_bar: bool = False  # target_win_rate is a hard bar: bots at or above it outrank all others
 
 
 def passes(m: dict, min_trades: int, strict: bool = False) -> bool:
@@ -70,11 +72,16 @@ def passes(m: dict, min_trades: int, strict: bool = False) -> bool:
     return m["trades"] >= min_trades and m["exp_r"] > er and m["pf"] > pf
 
 
-def fitness(m: dict, min_trades: int, strict: bool = False) -> float:
+def fitness(m: dict, min_trades: int, strict: bool = False, win_bar: float | None = None) -> float:
+    """win_bar: a hard win-rate requirement (0.60 = 60%+). Passing bots that meet it rank above every
+    passing bot that doesn't; below it they still get a gradient toward it."""
     n = m["trades"]
     if not passes(m, min_trades, strict):
         return round(-1 + 0.3 * min(1.0, n / max(1, min_trades)) + 0.3 * min(1.0, m["pf"]) + 0.2 * m["win_rate"], 5)
-    return round(wilson_low(m["wins"], n) + 0.3 * math.tanh(2 * m["exp_r"]), 5)
+    f = wilson_low(m["wins"], n) + 0.3 * math.tanh(2 * m["exp_r"])
+    if win_bar is not None and m["win_rate"] >= win_bar:
+        f += 1.0
+    return round(f, 5)
 
 
 def _slim(m: dict, sized: bool = False) -> dict:
@@ -115,7 +122,7 @@ class Breeder:
 
     # ------------------------------------------------------------------
     def _run(self, g: dict, days: set, slip_mult: float = 1.0, skips: dict | None = None):
-        return run(g, self.data, days, self.opts.slip_ticks * slip_mult, self.opts.risk_usd, skips)
+        return run(g, self.data, days, self.opts.slip_ticks * slip_mult, self.opts.risk_usd, skips, self.opts.min_rr)
 
     def _slim(self, m: dict) -> dict:
         return _slim(m, bool(self.opts.risk_usd))
@@ -124,6 +131,8 @@ class Breeder:
         return metrics(self._run(g, days))
 
     def _new_bot(self, g: dict, gen: int, parents: list[str], how: str, mutations: list[str]) -> str | None:
+        if self.opts.min_rr and g["target_r"] < self.opts.min_rr:  # RR rule: the gene can't go below it
+            g = dict(g, target_r=self.opts.min_rr)
         k = gm.key(g)
         if k in self.by_key:
             return None
@@ -136,12 +145,13 @@ class Breeder:
         half = self.opts.min_trades // 2
         ma = metrics([t for t in tr if t.day < self.train_mid])
         mb = metrics([t for t in tr if t.day >= self.train_mid])
-        fit = min(fitness(ma, half, True), fitness(mb, half, True))
+        wb = self.opts.target_win_rate if self.opts.win_bar else None
+        fit = min(fitness(ma, half, True, wb), fitness(mb, half, True, wb))
         ok = passes(m, self.opts.min_trades, True) and passes(ma, half, True) and passes(mb, half, True)
         self.bots[bid] = {
             "id": bid, "gen": gen, "parents": parents, "how": how, "mutations": mutations,
             "family": g["family"], "genes": g, "about": gm.describe(g), "train": self._slim(m),
-            "fitness": fit if ok else min(fit, fitness(m, self.opts.min_trades, True)), "passes": ok,
+            "fitness": fit if ok else min(fit, fitness(m, self.opts.min_trades, True, wb)), "passes": ok,
             "alive_until": gen, "children": 0, "elite_gens": [],
             "eq": curve(tr, self.train_sorted),  # cumulative R at each train day's close (for the arena replay)
         }
@@ -255,7 +265,8 @@ class Breeder:
             b["eq_val"] = curve(tv, self.val_sorted)
             mv = metrics(tv)
             b["validate"] = self._slim(mv)
-            b["val_fitness"] = fitness(mv, self.min_val)
+            b["val_fitness"] = fitness(mv, self.min_val, False,
+                                       self.opts.target_win_rate if self.opts.win_bar else None)
             b["val_passes"] = passes(mv, self.min_val)
             b["finalist"] = True
         champ = max(finalists, key=lambda b: (b["val_passes"], b["val_fitness"]))

@@ -18,6 +18,9 @@ on:
       interval:
         description: "Bar size in minutes: 5 (~60 days of data) or 1 (~30 days)"
         default: "5"
+      min_rr:
+        description: "Reward-to-risk rule: every target at least this many times the risk (3 = 1:3)"
+        default: "3"
   push:
     branches: [claude/project-thread-popur6]
     paths:
@@ -48,10 +51,11 @@ jobs:
           POP: ${{ inputs.population || '100' }}
           SEEDS: ${{ inputs.seeds || '3' }}
           INTERVAL: ${{ inputs.interval || '5' }}
+          MIN_RR: ${{ inputs.min_rr || '3' }}
         run: |
           set -o pipefail
           python -m tradebot breed --source yahoo --interval "$INTERVAL" --generations "$GENS" \
-            --population "$POP" --seeds "$SEEDS" --hall docs/breeder/hall_of_fame.json \
+            --population "$POP" --seeds "$SEEDS" --min-rr "$MIN_RR" --require-win-rate --hall docs/breeder/hall_of_fame.json \
             --checkpoint docs/breeder/checkpoint.json \
             --out breeder_runs 2> >(tee breed.log >&2)
       - name: Job summary

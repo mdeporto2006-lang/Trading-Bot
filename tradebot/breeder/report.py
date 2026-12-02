@@ -120,6 +120,20 @@ def build(main: Breeder, sel: dict, seeds: list[dict], null: dict | None, meta: 
     gens = main.generations  # each keeps its population list: the arena replays it
     acct = meta.get("account")
     v = verdict(champ, main.opts.target_win_rate, main.min_hold, null, acct)
+    if main.opts.win_bar:
+        rr = meta.get("min_rr")
+        h = champ.get("holdout") or {}
+        rr_ok = True  # the RR rule is enforced on every trade, so any champion meets it
+        bar = (f"{_pct(main.opts.target_win_rate)}+ win rate" + (f" with 1:{rr:g} reward:risk" if rr else "")
+               + " on never-seen days")
+        v["bar"] = {"win_rate": main.opts.target_win_rate, "min_rr": rr, "passed": bool(v["reached"] and rr_ok),
+                    "text": bar}
+        v["lines"].insert(0, (f"YOUR BAR, {bar}: PASSED on {h.get('trades', 0)} holdout trades. Still a small sample: "
+                              "paper trade it before trusting it." if v["reached"] else
+                              f"YOUR BAR, {bar}: NOT MET. On the holdout the champion won "
+                              f"{_pct(h.get('win_rate'))} of {h.get('trades', 0)} trades"
+                              f"{'' if h.get('exp_r', 0) > 0 else ' and lost money'}. "
+                              "Nothing is loosened to make it pass."))
     ckm = meta.get("checkpoint")
     if ckm and ckm.get("continued"):
         g0, g1 = ckm["gen_offset"], ckm["gen_offset"] + main.opts.generations
@@ -139,7 +153,7 @@ def build(main: Breeder, sel: dict, seeds: list[dict], null: dict | None, meta: 
                                                              "validate": main.min_val, "holdout": main.min_hold},
                         "gen_offset": main.gen_offset,
                         "options": {k: x for k, x in main.opts.__dict__.items()
-                                    if x is not None or k not in ("risk_usd", "account")},
+                                    if (x is not None and x is not False) or k not in ("risk_usd", "account", "min_rr", "win_bar")},
                         "contracts": {s: c.__dict__ for s, c in CONTRACTS.items() if s in main.universe},
                         "families": list(gm.FAMILIES)},
         "verdict": v,
@@ -209,7 +223,8 @@ def markdown(rep: dict) -> str:
             f"{_pct(x['win_rate'])}, {_usd(x['total_usd'])}, n={x['trades']}" if acct
             else f"{_pct(x['win_rate'])}, {x['exp_r']:+.2f}R, n={x['trades']}")
         out += ["", "### Hall of fame (every run's champion, re-tested on this run's data)", "",
-                "Since crowned = only the days after that champion's own data ended: the honest test of an old champion.",
+                "Since crowned = only the days after that champion's own data ended: the honest test of an old champion. "
+                "Re-tests use this run's rules (a reward:risk minimum raises older champions' targets).",
                 "", "| Champion | Crowned | Holdout when crowned | Since crowned | This run's holdout |",
                 "|---|---|---|---|---|"]
         for e in hof:

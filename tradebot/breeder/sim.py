@@ -17,6 +17,10 @@ Fill rules (conservative, same spirit as the stock backtester):
   plus commission plus slippage on the stop (so a normal stop-out costs at
   most risk_usd; a gap through the stop can cost more), at most MAX_QTY. A
   setup where even ONE contract would risk more than risk_usd is skipped.
+- `min_rr` (reward-to-risk rule): the target must be at least min_rr times
+  the stop distance. An R-multiple target is raised to it; a VWAP target that
+  is closer than that means no trade. Breakeven, trailing and time stops can
+  still close a trade early: the rule is about what each trade aims for.
 - Every trade pays the round-trip commission. A trade is a WIN only if its
   P&L after all costs is above zero (a breakeven exit is a small loss).
 """
@@ -87,7 +91,7 @@ def size(risk_per_contract: float, risk_usd: float) -> int:
 
 
 def simulate_session(g: dict, s: Session, slip_ticks: float = 1.0, risk_usd: float | None = None,
-                     skips: dict | None = None) -> list[Trade]:
+                     skips: dict | None = None, min_rr: float | None = None) -> list[Trade]:
     spec = CONTRACTS[s.symbol]
     _prep(s)
     tick, mult = spec.tick, spec.multiplier
@@ -148,7 +152,9 @@ def simulate_session(g: dict, s: Session, slip_ticks: float = 1.0, risk_usd: flo
         if not sane(risk):
             return False
         if target is None:
-            target = fill + d * g["target_r"] * risk
+            target = fill + d * max(g["target_r"], min_rr or 0) * risk
+        elif min_rr and d * (target - fill) < min_rr * risk:
+            return False  # e.g. VWAP is too close: not worth the risk under the RR rule
         target = _rt(target, tick)
         if d * (target - fill) < tick:
             return False
@@ -255,12 +261,12 @@ def simulate_session(g: dict, s: Session, slip_ticks: float = 1.0, risk_usd: flo
 
 
 def run(g: dict, data: dict[str, list[Session]], days: set | None = None, slip_ticks: float = 1.0,
-        risk_usd: float | None = None, skips: dict | None = None) -> list[Trade]:
+        risk_usd: float | None = None, skips: dict | None = None, min_rr: float | None = None) -> list[Trade]:
     out: list[Trade] = []
     for sym in g["symbols"]:
         for s in data.get(sym, ()):
             if days is None or s.day in days:
-                out.extend(simulate_session(g, s, slip_ticks, risk_usd, skips))
+                out.extend(simulate_session(g, s, slip_ticks, risk_usd, skips, min_rr))
     out.sort(key=lambda x: (x.day, x.entry_t, x.symbol))
     return out
 
