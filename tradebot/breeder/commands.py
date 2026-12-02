@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from dataclasses import replace
 
+from . import hall
 from .contracts import UNIVERSE
 from .data import fetch_yahoo, shuffled, synthetic
 from .evolve import Breeder, BreedOptions
@@ -54,6 +55,8 @@ def add_parser(sub) -> None:
                    help="$10k lab: starting balance in dollars (needs --risk). Results are shown as an account.")
     p.add_argument("--risk", type=float, default=None,
                    help="$10k lab: dollars risked per trade; trades are sized in whole contracts to fit (1R = this)")
+    p.add_argument("--hall", default=None,
+                   help="hall of fame file: keeps every run's champion and re-tests them all on this run's data")
     p.add_argument("--cache", default="backtest_cache/futures")
     p.add_argument("--out", default="breeder_runs")
 
@@ -107,6 +110,11 @@ def run_breed(args) -> None:
     if args.risk:
         meta["account"] = {"start": args.account, "risk": args.risk, "max_qty": MAX_QTY}
     rep = build(main, sel, [r[2] for r in runs], null, meta)
+    if args.hall:
+        say(f"--- hall of fame: re-testing past champions ({args.hall}) ---")
+        entries = hall.add(hall.load(args.hall), hall.entry_from_report(rep))
+        rep["hall_of_fame"] = hall.retest(entries, main)
+        hall.save(args.hall, entries)
     paths = save(rep, args.out)
     print((paths["md"]).read_text())
     say(f"Saved {', '.join(str(p) for p in paths.values())}")

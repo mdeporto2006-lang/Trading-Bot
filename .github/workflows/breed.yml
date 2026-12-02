@@ -49,7 +49,8 @@ jobs:
         run: |
           set -o pipefail
           python -m tradebot breed --source yahoo --interval "$INTERVAL" --generations "$GENS" \
-            --population "$POP" --seeds "$SEEDS" --out breeder_runs 2> >(tee breed.log >&2)
+            --population "$POP" --seeds "$SEEDS" --hall docs/breeder/hall_of_fame.json \
+            --out breeder_runs 2> >(tee breed.log >&2)
       - name: Job summary
         if: always()
         run: |

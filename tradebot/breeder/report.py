@@ -191,6 +191,23 @@ def markdown(rep: dict) -> str:
             f"{_pct(x['win_rate'])}, {_usd(x['total_usd'])}, n={x['trades']}" if acct
             else f"{_pct(x['win_rate'])}, {x['exp_r']:+.2f}R, n={x['trades']}")
             out.append(f"| {s['seed']} | {s['family']} | {f(s['train'])} | {f(s['validate'])} | {f(s['holdout'])} |")
+    hof = rep.get("hall_of_fame") or []
+    if hof:
+        cur = gm.key(c["genes"])
+        g = lambda x: "-" if not x or not x.get("trades") else (
+            f"{_pct(x['win_rate'])}, {_usd(x['total_usd'])}, n={x['trades']}" if acct
+            else f"{_pct(x['win_rate'])}, {x['exp_r']:+.2f}R, n={x['trades']}")
+        out += ["", "### Hall of fame (every run's champion, re-tested on this run's data)", "",
+                "Since crowned = only the days after that champion's own data ended: the honest test of an old champion.",
+                "", "| Champion | Crowned | Holdout when crowned | Since crowned | This run's holdout |",
+                "|---|---|---|---|---|"]
+        for e in hof:
+            now = e.get("now") or {}
+            since = (f"{g(now.get('since'))} ({now.get('since_days', 0)} days)" if now.get("since_days")
+                     else "no new days yet")
+            name = f"{e['id']} {e['family']}" + (" (this run)" if e["key"] == cur else "")
+            out.append(f"| {name} | {e['crowned'][:10]}, x{e.get('times_crowned', 1)} | "
+                       f"{g(e['at_crowning'].get('holdout'))} | {since} | {g(now.get('holdout'))} |")
     out += ["", f"Data: {m['source']} {m['interval']}-minute bars, {', '.join(m['symbols'])}. "
             f"{len(rep['bots'])} bots bred over {len(rep['generations']) - 1} generations. "
             "Costs: 1 tick slippage on stops and market fills, round-trip commission per contract. "

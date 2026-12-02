@@ -201,6 +201,12 @@ tr.champ td { background: rgba(255,211,107,.07); }
     <div class="scroll"><table id="seeds"></table></div>
   </section>
 
+  <section class="panel" id="hall" hidden>
+    <h2>Hall of fame: every run's champion, re-tested</h2>
+    <p class="note">Each run breeds from scratch, so every past champion is kept here and replayed with its exact genes on this run's data. <b>Since crowned</b> uses only the days after that champion's own data ended: days it has never seen, so that is the honest test of an old champion. <b>This run's holdout</b> lines it up with the new champion, but an old champion may have been bred on some of those days.</p>
+    <div class="scroll"><table id="hall-t"></table></div>
+  </section>
+
   <section class="panel">
     <h2>Champion's holdout trades</h2>
     <div class="scroll"><table id="trades"></table></div>
@@ -383,6 +389,19 @@ function render(rep) {
   if (rep.null) { const n = rep.null.champion; rows += `<tr><td>Luck test</td><td class="l">scrambled prices: ${FAM[n.family]}</td>${mm(n.train)}${mm(n.validate)}${mm(n.holdout)}</tr>`; }
   for (const t of rep.textbook || []) rows += `<tr><td>Textbook</td><td class="l" style="color:${famColor(t.family)}">${FAM[t.family]}</td>${mm(t.train)}${mm(t.validate)}${mm(t.holdout)}</tr>`;
   $("#seeds").innerHTML = rows;
+  const hof = rep.hall_of_fame || [];
+  if (hof.length) {
+    $("#hall").hidden = false;
+    const unit = typeof ACCT !== "undefined" ? "Balance" : "R/trade";
+    $("#hall-t").innerHTML = `<tr><th></th><th></th><th></th><th colspan="3" class="l">Holdout when crowned</th><th></th><th colspan="3" class="l">New days only</th><th colspan="3" class="l">This run's holdout</th></tr>
+      <tr><th>Champion</th><th class="l">Strategy</th><th class="l">Crowned</th><th>WR</th><th>n</th><th>${unit}</th><th class="l">Since crowned</th><th>WR</th><th>n</th><th>${unit}</th><th>WR</th><th>n</th><th>${unit}</th></tr>` +
+      [...hof].reverse().map(e => {
+        const now = e.now || {}, mine = e.crowned === rep.created;
+        return `<tr class="${mine ? "champ" : ""}"><td>${esc(e.id)}${mine ? " ★" : ""}</td><td class="l" style="color:${famColor(e.family)}" title="${esc(e.about)}">${FAM[e.family] || esc(e.family)}</td>
+          <td class="l">${esc(e.crowned.slice(0, 10))}${(e.times_crowned || 1) > 1 ? " ×" + e.times_crowned : ""}</td>${mm(e.at_crowning && e.at_crowning.holdout)}
+          <td class="l">${now.since_days ? now.since_days + " days" : mine ? "this run" : "no new days yet"}</td>${now.since_days ? mm(now.since) : "<td>-</td><td>-</td><td>-</td>"}${mm(now.holdout)}</tr>`;
+      }).join("");
+  }
   const tr = (c.trades && c.trades.holdout) || [];
   $("#trades").innerHTML = tr.length ? `<tr><th class="l">Day</th><th class="l">Symbol</th><th class="l">Side</th><th>In</th><th>Out</th><th>Entry</th><th>Exit</th><th class="l">Exit reason</th><th>P&amp;L / contract</th><th>R</th></tr>` +
     tr.map(t => `<tr><td class="l">${t.day}</td><td class="l">${t.symbol.replace("=F", "")}</td><td class="l">${t.dir}</td><td>${t.in}</td><td>${t.out}</td><td>${t.entry}</td><td>${t.exit}</td><td class="l">${t.reason}</td><td class="${cls(t.pnl)}">$${t.pnl.toFixed(2)}</td><td class="${cls(t.r)}">${t.r.toFixed(2)}</td></tr>`).join("")

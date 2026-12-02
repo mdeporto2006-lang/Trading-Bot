@@ -124,3 +124,26 @@ def test_10k_report_shows_balances():
     assert "$10,000 account" in md and "Balance from $10,000" in md
     page = html(rep)
     assert "Bot Breeder Lab $10K" in page and "/*BREEDER_DATA*/null" not in page
+
+
+def test_hall_of_fame_keeps_champions_and_retests_on_new_days(tmp_path):
+    from tradebot.breeder import hall
+    data = synthetic(["ES=F", "CL=F"], days=24)
+    br = Breeder(data, BreedOptions(population=16, generations=2, min_trades=5, finalists=5))
+    br.evolve()
+    sel = br.select()
+    meta = {"source": "synthetic", "interval": 5, "symbols": list(data), "sessions": 24, "first_day": "x",
+            "last_day": max(br.hold).isoformat(), "warnings": []}
+    rep = build(br, sel, [], None, meta)
+    old = hall.entry_from_report(rep) | {"key": "old", "id": "G9-1", "data_to": min(br.hold).isoformat()}
+    path = tmp_path / "hall.json"
+    hall.save(path, [old])
+    entries = hall.retest(hall.add(hall.load(path), hall.entry_from_report(rep)), br)
+    assert [e["id"] for e in entries] == ["G9-1", sel["champion"]]
+    assert entries[0]["now"]["since_days"] == len(br.hold) - 1 and entries[1]["now"]["since_days"] == 0
+    assert entries[1]["now"]["holdout"] == rep["champion"]["holdout"]  # same genes, same days, same result
+    hall.save(path, entries)
+    again = hall.add(hall.load(path), hall.entry_from_report(rep))
+    assert len(again) == 2 and again[1]["times_crowned"] == 2 and "now" not in again[0]
+    rep["hall_of_fame"] = entries
+    assert "Hall of fame" in markdown(rep)
