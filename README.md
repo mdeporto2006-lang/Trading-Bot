@@ -300,9 +300,30 @@ and the dashboard shows them at `/breeder`: the verdict, the evolution chart,
 the family tree (click any bot for its genes, parents, mutations and scores),
 the champion's bloodline, finalists and holdout trades.
 
-Alpaca doesn't trade futures. Trading a bred bot live would need a futures
-broker (for example Interactive Brokers, Tradovate or NinjaTrader), and it
-should be paper traded first.
+## Paper trading on NinjaTrader / Tradovate demo
+
+Alpaca doesn't trade futures. The $10k lab's champions paper trade inside **NinjaTrader 8 Desktop** on
+a free Tradovate/NinjaTrader **demo** account, as the NinjaScript strategy `ninjatrader/BredBot.cs`.
+Setup steps: **[docs/ninjatrader/SETUP.md](docs/ninjatrader/SETUP.md)**.
+
+- **Same rules as the lab:** $100 risk a trade in whole micro contracts (max 20), every target at
+  least 1:3. `ninjatrader/BredBotCore.cs` is a port of `breeder/sim.py`; CI replays 400+ bots
+  through both and requires identical trades and contract counts, then drives the whole strategy
+  against a fake broker (`.github/workflows/ninjatrader.yml`).
+- **Paper only.** The strategy refuses any account not named `DEMO…`, `Sim…` or `Playback…`.
+- Daily loss limits per bot and for all bots, plus caps on open positions and trades a day.
+- **Kill switch:** a `KILL` file in `Documents\NinjaTrader 8\tradebot\` flattens everything
+  within about 2 seconds.
+- **No API keys.** The Tradovate API would need a funded live account, a $25/month add-on and a
+  CME data license.
+
+```bash
+python -m tradebot paper export     # current champions -> bots.txt (each $10k breeder run also publishes one)
+python -m tradebot paper install    # copy the strategy into Documents\NinjaTrader 8\bin\Custom\Strategies
+python -m tradebot paper status     # today's paper trades and events
+python -m tradebot paper compare    # paper vs backtest: R per trade vs its expected range, trade-by-trade match
+python -m tradebot paper kill       # kill switch on (paper resume to remove)
+```
 
 ## Self-improvement
 

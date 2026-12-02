@@ -7,7 +7,8 @@ name: Breed $10k account
 #
 # State and results live on the `breeder-live-10k` data branch (one commit,
 # replaced each run, so the repo doesn't grow): latest.json, status.json,
-# summary.md, checkpoint.json, hall_of_fame.json, tree_archive.json. The lab
+# summary.md, checkpoint.json, hall_of_fame.json, tree_archive.json, and
+# bots.txt (the current champions for NinjaTrader paper trading). The lab
 # page polls status.json there and replays each new run as it lands.
 # Rules only: no API keys, no Claude calls, no orders.
 on:
@@ -115,6 +116,10 @@ jobs:
         run: |
           mkdir pub
           cp breeder_runs_10k/latest.json breeder_runs_10k/status.json breeder_runs_10k/summary.md state/*.json pub/
+          # the current champions for NinjaTrader paper trading (docs/ninjatrader/SETUP.md)
+          python -m tradebot paper export --hof state/hall_of_fame.json --run breeder_runs_10k/latest.json --dir pub \
+            || echo "no champions to export this run"
+          rm -f pub/bots.json
           cd pub
           git init -q -b "$LIVE_BRANCH"
           git config user.name "github-actions[bot]"
