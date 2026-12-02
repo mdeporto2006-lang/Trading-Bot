@@ -8,6 +8,7 @@
 | Validate 2026-10-27→2026-11-11 (12 days) | 18 | 83% (61%–94%) | $10,291 | +$291 (+2.9R) | -$136 |
 | **Holdout** 2026-11-12→2026-12-02 (13 days) | 9 | 78% (45%–94%) | $10,103 | +$103 (+1.0R) | -$130 |
 
+- First run of this bloodline: bred from textbook and random bots. Its final population is saved as a checkpoint, and the next run continues breeding from it.
 - Account: $10,000 to start, $100 risked a trade (1R = $100), sized in whole contracts. Each split starts again at $10,000. Ending balance: train $10,828 (+$828, worst drawdown -$208); validate $10,291 (+$291, worst drawdown -$136); holdout $10,103 (+$103, worst drawdown -$130).
 - In-sample (TRAIN, the days it was bred on): 85% win rate over 47 trades, +0.176R per trade.
 - VALIDATE (used to pick the champion): 83% over 18 trades, +0.161R per trade.
@@ -39,7 +40,7 @@ Since crowned = only the days after that champion's own data ended: the honest t
 | Champion | Crowned | Holdout when crowned | Since crowned | This run's holdout |
 |---|---|---|---|---|
 | G31-2879 intraday_mom | 2026-12-02, x1 | 30%, +$34, n=23 | no new days yet | 30%, +$35, n=23 |
-| G46-4161 intraday_mom (this run) | 2026-12-02, x1 | 78%, +$103, n=9 | no new days yet | 78%, +$103, n=9 |
+| G46-4161 intraday_mom (this run) | 2026-12-02, x2 | 78%, +$103, n=9 | no new days yet | 78%, +$103, n=9 |
 
 Data: yahoo 5-minute bars, ES=F, NQ=F, YM=F, RTY=F, CL=F, GC=F, ZN=F, 6E=F. 4600 bots bred over 50 generations. Costs: 1 tick slippage on stops and market fills, round-trip commission per contract. Sized to risk $100 a trade in whole contracts. A win is a trade with P&L above zero after costs.
 - Account: every bot starts with $10,000 and risks $100 a trade (1R = $100). Each trade buys as many whole contracts as fit so that a stop-out, including commission and one tick of slippage, costs at most $100 (max 20 contracts). Setups where even one contract risks more are skipped, so some bots trade less here than in the first lab.
