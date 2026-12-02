@@ -93,3 +93,122 @@ def test_end_to_end_breed_and_report_keeps_holdout_out_of_breeding():
     assert "Holdout" in markdown(rep)
     page = html(rep)
     assert "/*BREEDER_DATA*/null" not in page and sel["champion"] in page
+
+
+def test_10k_account_sizes_in_whole_contracts_and_skips_oversized_stops():
+    bars = [(100, 100.5, 99.9, 100.2), (100.2, 100.6, 100.1, 100.4), (100.4, 100.8, 100.3, 100.5),
+            (100.5, 100.6, 100.4, 100.5), (100.5, 120, 80, 100)] + [(100, 100.1, 99.9, 100)] * 70
+    one = simulate_session(_genes(), _session(bars))[0]
+    # stop 5 points on MES = $25 + $1.50 commission + $1.25 slippage = $27.75 a contract: 3 fit in $100
+    sized = simulate_session(_genes(), _session(bars), risk_usd=100)[0]
+    assert one.qty == 1 and sized.qty == 3
+    assert abs(sized.pnl - 3 * one.pnl) < 1e-9 and abs(sized.r - sized.pnl / 100) < 1e-9
+    assert -100 <= sized.pnl < 0  # a normal stop-out stays inside the $100 budget
+    skips = {}
+    wide = simulate_session(_genes(stop_atr=1.0), _session(bars, atr=50.0), risk_usd=100, skips=skips)
+    assert wide == [] and skips == {"ES=F": 1}  # 50-point stop = $250 for one contract: skipped
+
+
+def test_10k_report_shows_balances():
+    data = synthetic(["ES=F", "CL=F"], days=24)
+    br = Breeder(data, BreedOptions(population=16, generations=3, min_trades=5, finalists=5, risk_usd=100,
+                                    account=10000))
+    br.evolve()
+    sel = br.select()
+    assert "champion_skipped" in sel
+    meta = {"source": "synthetic", "interval": 5, "symbols": list(data), "sessions": 24, "first_day": "x",
+            "last_day": "y", "warnings": [], "account": {"start": 10000, "risk": 100, "max_qty": 20}}
+    rep = build(br, sel, [], None, meta)
+    assert "skipped" in rep["champion"] and all("qty" in t for t in rep["champion"]["trades"]["holdout"])
+    md = markdown(rep)
+    assert "$10,000 account" in md and "Balance from $10,000" in md
+    page = html(rep)
+    assert "Bot Breeder Lab $10K" in page and "/*BREEDER_DATA*/null" not in page
+
+
+def test_hall_of_fame_keeps_champions_and_retests_on_new_days(tmp_path):
+    from tradebot.breeder import hall
+    data = synthetic(["ES=F", "CL=F"], days=24)
+    br = Breeder(data, BreedOptions(population=16, generations=2, min_trades=5, finalists=5))
+    br.evolve()
+    sel = br.select()
+    meta = {"source": "synthetic", "interval": 5, "symbols": list(data), "sessions": 24, "first_day": "x",
+            "last_day": max(br.hold).isoformat(), "warnings": []}
+    rep = build(br, sel, [], None, meta)
+    old = hall.entry_from_report(rep) | {"key": "old", "id": "G9-1", "data_to": min(br.hold).isoformat()}
+    path = tmp_path / "hall.json"
+    hall.save(path, [old])
+    entries = hall.retest(hall.add(hall.load(path), hall.entry_from_report(rep)), br)
+    assert [e["id"] for e in entries] == ["G9-1", sel["champion"]]
+    assert entries[0]["now"]["since_days"] == len(br.hold) - 1 and entries[1]["now"]["since_days"] == 0
+    assert entries[1]["now"]["holdout"] == rep["champion"]["holdout"]  # same genes, same days, same result
+    hall.save(path, entries)
+    again = hall.add(hall.load(path), hall.entry_from_report(rep))
+    assert len(again) == 2 and again[1]["times_crowned"] == 2 and "now" not in again[0]
+    rep["hall_of_fame"] = entries
+    assert "Hall of fame" in markdown(rep)
+
+
+def test_checkpoint_continues_breeding_and_keeps_holdout_after_ancestors(tmp_path):
+    from tradebot.breeder import checkpoint
+    data = synthetic(["ES=F", "CL=F"], days=24)
+    opts = BreedOptions(population=16, generations=3, min_trades=5, finalists=5)
+    first = Breeder(data, opts)
+    first.evolve()
+    path = tmp_path / "ck.json"
+    ck = checkpoint.save(path, None, [(1, first)], "run1", 3)
+    assert ck["generations_total"] == 3 and [e["id"] for e in ck["population"]] == first.final_pop
+    ck = checkpoint.load(path)
+    # pretend the ancestors trained one day into this run's holdout: that day must be dropped
+    hold = sorted(first.hold)
+    nxt = Breeder(data, opts, start=checkpoint.starts(ck, 0), gen_offset=ck["generations_total"],
+                  bred_through=hold[0].isoformat(), next_n=ck["next_n"])
+    assert min(nxt.hold) > hold[0] and len(nxt.hold) == len(hold) - 1
+    nxt.evolve()
+    carried = [b for b in nxt.bots.values() if b["how"] == "checkpoint"]
+    # carried bots keep their ids (the tree links across runs); new bots never reuse an old id
+    assert carried and {b["id"] for b in carried} <= set(first.final_pop)
+    new_ids = {b for b, x in nxt.bots.items() if x["how"] != "checkpoint"}
+    assert new_ids and not new_ids & set(first.bots) and all(b.startswith("G3-") or b.startswith("G4-")
+                                                              or b.startswith("G5-") or b.startswith("G6-") for b in new_ids)
+    ck2 = checkpoint.save(path, ck, [(1, nxt)], "run2", 3)
+    assert ck2["generations_total"] == 6 and [h["from_gen"] for h in ck2["history"]] == [0, 3]
+
+
+def test_rr_rule_raises_targets_and_skips_close_vwap_targets():
+    bars = [(100, 100.5, 99.9, 100.2), (100.2, 100.6, 100.1, 100.4), (100.4, 100.8, 100.3, 100.5),
+            (100.5, 100.6, 100.4, 100.5), (100.5, 100.6, 100.4, 100.5)] + [(100.5, 100.6, 100.4, 100.5)] * 70
+    t = simulate_session(_genes(target_r=0.5), _session(bars), min_rr=3.0)[0]
+    risk = t.entry - t.stop
+    assert abs((t.target - t.entry) - 3.0 * risk) < 0.25  # 0.5R target raised to 3R (tick rounding)
+    br = Breeder(synthetic(["ES=F"], days=12), BreedOptions(population=8, generations=1, min_trades=2, min_rr=3.0))
+    br.evolve()
+    assert all(b["genes"]["target_r"] >= 3.0 for b in br.bots.values())
+
+
+def test_win_bar_ranks_bots_that_meet_it_first():
+    hi = {"trades": 50, "wins": 31, "win_rate": 0.62, "exp_r": 0.1, "pf": 1.3}
+    lo = {"trades": 50, "wins": 25, "win_rate": 0.50, "exp_r": 0.9, "pf": 3.0}
+    assert fitness(hi, 30, True, 0.6) > fitness(lo, 30, True, 0.6)
+    assert fitness(hi, 30, True) < fitness(lo, 30, True)  # without the bar, expectancy can win
+
+
+def test_tree_archive_grows_across_runs_and_links_carried_bots(tmp_path):
+    from tradebot.breeder import checkpoint, tree
+    data = synthetic(["ES=F", "CL=F"], days=24)
+    opts = BreedOptions(population=12, generations=3, min_trades=5, finalists=4)
+    arch, ck, prev = tree.load(tmp_path / "t.json"), None, None
+    for run in range(3):
+        br = Breeder(data, opts, start=checkpoint.starts(ck, 0), gen_offset=(ck or {}).get("generations_total", 0),
+                     next_n=(ck or {}).get("next_n", 0))
+        br.evolve()
+        sel = br.select()
+        arch = tree.merge(arch, br, [sel["champion"]], f"run{run}", recent=100, recent_dead=100)
+        ck = checkpoint.save(tmp_path / "ck.json", ck, [(1, br)], f"run{run}", 3, br)
+        if prev:  # every carried-over bot is the same node as in the last run
+            assert all(b in prev for b, x in br.bots.items() if x["how"] == "checkpoint")
+        prev = set(br.final_pop)
+    assert [g["gen"] for g in arch["gens"]] == list(range(10))  # 0..9: one continuous generation axis
+    assert max(b["a"] for b in arch["bots"].values()) == 9
+    tree.save(tmp_path / "t.json", arch)
+    assert tree.load(tmp_path / "t.json")["runs"][-1]["to_gen"] == 9

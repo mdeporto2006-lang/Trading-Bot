@@ -1,0 +1,133 @@
+name: Breed $10k account
+
+# The $10k-account bot breeder, running live: every 15 minutes it continues
+# the bloodline from the last checkpoint for another batch of generations.
+# Every bot starts with $10,000, risks $100 a trade (whole contracts), must aim
+# for at least 1:3 reward:risk, and the bar is a 60%+ win rate on never-seen days.
+#
+# State and results live on the `breeder-live-10k` data branch (one commit,
+# replaced each run, so the repo doesn't grow): latest.json, status.json,
+# summary.md, checkpoint.json, hall_of_fame.json, tree_archive.json. The lab
+# page polls status.json there and replays each new run as it lands.
+# Rules only: no API keys, no Claude calls, no orders.
+on:
+  schedule:
+    - cron: "*/15 * * * *"  # GitHub runs schedules from the default branch only, and can start them late
+  workflow_dispatch:
+    inputs:
+      generations:
+        description: "Generations per run"
+        default: "50"
+      population:
+        description: "Bots per generation"
+        default: "100"
+      seeds:
+        description: "Independent breeding runs (champion picked on validate days)"
+        default: "3"
+      interval:
+        description: "Bar size in minutes: 5 (~60 days of data) or 1 (~30 days)"
+        default: "5"
+      min_rr:
+        description: "Reward-to-risk rule: every target at least this many times the risk (3 = 1:3)"
+        default: "3"
+      account:
+        description: "Starting balance in dollars"
+        default: "10000"
+      risk:
+        description: "Dollars risked per trade (1R)"
+        default: "100"
+  push:
+    branches: [claude/project-thread-3yk3ku]
+    paths:
+      - "tradebot/breeder/**"
+      - ".github/workflows/breed-10k.yml"
+
+permissions:
+  contents: write  # to publish each run to the breeder-live-10k data branch
+
+concurrency: breed-10k  # one run at a time: each continues from the last one's checkpoint
+
+env:
+  LIVE_BRANCH: breeder-live-10k
+
+jobs:
+  breed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Tests
+        if: github.event_name != 'schedule'
+        run: python -m pytest -q
+      - name: Restore the bloodline (checkpoint, hall of fame, tree) from the data branch
+        run: |
+          mkdir -p state
+          if git fetch --depth=1 origin "$LIVE_BRANCH" 2>/dev/null; then
+            for f in checkpoint.json hall_of_fame.json tree_archive.json; do
+              git show "FETCH_HEAD:$f" > "state/$f" 2>/dev/null || rm -f "state/$f"
+            done
+            echo "Continuing from $LIVE_BRANCH"
+          else
+            cp docs/breeder-10k/checkpoint.json docs/breeder-10k/hall_of_fame.json state/ 2>/dev/null || true
+            echo "No data branch yet: starting from the docs/breeder-10k snapshot"
+          fi
+          ls -la state
+      - name: Breed with a $10k account (Yahoo futures data)
+        env:
+          GENS: ${{ inputs.generations || (github.event_name == 'schedule' && '20') || '50' }}
+          POP: ${{ inputs.population || '100' }}
+          SEEDS: ${{ inputs.seeds || '3' }}
+          INTERVAL: ${{ inputs.interval || '5' }}
+          MIN_RR: ${{ inputs.min_rr || '3' }}
+          ACCOUNT: ${{ inputs.account || '10000' }}
+          RISK: ${{ inputs.risk || '100' }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          python -m tradebot breed --source yahoo --interval "$INTERVAL" --generations "$GENS" \
+            --population "$POP" --seeds "$SEEDS" --min-rr "$MIN_RR" --require-win-rate --account "$ACCOUNT" --risk "$RISK" \
+            --hall state/hall_of_fame.json --checkpoint state/checkpoint.json --tree state/tree_archive.json \
+            --live-base "https://raw.githubusercontent.com/$REPO/$LIVE_BRANCH/" \
+            --live-base "https://cdn.jsdelivr.net/gh/$REPO@$LIVE_BRANCH/" --live-every 15 \
+            --out breeder_runs_10k 2> >(tee breed.log >&2)
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            cat breeder_runs_10k/summary.md 2>/dev/null || echo "## Breed: no summary (see log)"
+            echo '<details><summary>log</summary>'
+            echo
+            echo '```'
+            tail -n 80 breed.log 2>/dev/null
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish to the data branch (replaces its one commit)
+        if: success()
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir pub
+          cp breeder_runs_10k/latest.json breeder_runs_10k/status.json breeder_runs_10k/summary.md state/*.json pub/
+          cd pub
+          git init -q -b "$LIVE_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -qm "Breeder \$10k live run $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "HEAD:$LIVE_BRANCH"
+          for f in status.json latest.json; do curl -fsS "https://purge.jsdelivr.net/gh/${REPO}@${LIVE_BRANCH}/$f" >/dev/null || true; done
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'schedule'
+        with:
+          name: breeder-run-10k
+          path: |
+            breeder_runs_10k/
+            breed.log
+          if-no-files-found: warn
