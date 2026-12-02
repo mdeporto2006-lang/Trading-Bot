@@ -179,7 +179,7 @@ tr.champ td { background: rgba(255,211,107,.07); }
       <button class="btn" id="show-line" aria-pressed="false">Champion's bloodline</button>
       <span class="legend" id="fam-legend"></span>
     </div>
-    <p class="note">Columns are generations, left to right. Each dot is a bot, colored by strategy family; bigger and brighter means fitter on the training days. A line is a parent-to-child link. A horizontal bar means the bot survived as an elite into later generations. Faded dots are dead ends: they had no children. Gold is the champion and its ancestors. Click any bot.</p>
+    <p class="note">Columns are generations, left to right; when a run continues from a checkpoint, the first column is the last run's population carried over. Each dot is a bot, colored by strategy family; bigger and brighter means fitter on the training days. A line is a parent-to-child link. A horizontal bar means the bot survived as an elite into later generations. Faded dots are dead ends: they had no children. Gold is the champion and its ancestors. Click any bot.</p>
     <div class="tree-grid">
       <div class="scroll tree"><svg id="tree"></svg></div>
       <aside class="detail" id="detail"><span class="note">Click a bot in the tree to see its genes, parents, mutations and scores.</span></aside>
@@ -299,7 +299,7 @@ function evoChart(rep) {
     s += `<circle cx="${e[0]}" cy="${e[1]}" r="4" fill="${css("--teal")}"/>`;
   }
   const step = Math.max(1, Math.ceil(g.length / 12));
-  g.forEach((d, i) => { if (i % step === 0 || i === g.length - 1) s += `<text x="${x(i)}" y="${H - 10}" fill="${css("--dim")}" font-size="10" text-anchor="middle">${d.gen}</text>`; });
+  g.forEach((d, i) => { if (i % step === 0 || i === g.length - 1) s += `<text x="${x(i)}" y="${H - 10}" fill="${css("--dim")}" font-size="10" text-anchor="middle">${d.gen + GOFF}</text>`; });
   s += `<text x="${L}" y="${H - 0}" fill="${css("--dim")}" font-size="10">generation →</text>`;
   svg.innerHTML = s;
   $("#evo-legend").innerHTML = `<span><i style="background:${css("--teal")}"></i>best train win rate among bots that pass the money gates</span>
@@ -307,7 +307,7 @@ function evoChart(rep) {
     <span class="note">Train-day scores only. They always climb: that is the breeder fitting the past, not proof of an edge.</span>`;
 }
 
-let REP, BY = {}, MODE = "surv", SEL = null;
+let REP, BY = {}, MODE = "surv", SEL = null, GOFF = 0;  // GOFF: generations bred before this run (checkpoint)
 function treeView() {
   const rep = REP, lineSet = new Set(rep.lineage);
   let shown = rep.bots.filter(b => MODE === "all" ? true : MODE === "line" ? lineSet.has(b.id)
@@ -329,7 +329,7 @@ function treeView() {
   const norm = f => fmax > fmin ? (f - fmin) / (fmax - fmin) : 1;
   let edges = "", life = "", nodes = "", heads = "";
   for (let gidx = 0; gidx < gens; gidx += Math.max(1, Math.ceil(gens / 20)))
-    heads += `<text x="${L + gidx * colW}" y="12" fill="${css("--dim")}" font-size="9" text-anchor="middle">G${gidx}</text>`;
+    heads += `<text x="${L + gidx * colW}" y="12" fill="${css("--dim")}" font-size="9" text-anchor="middle">G${gidx + GOFF}</text>`;
   for (const b of shown) {
     const [cx, cy] = pos[b.id];
     if (b.alive_until > b.gen) life += `<line x1="${cx}" y1="${cy}" x2="${L + b.alive_until * colW}" y2="${cy}" stroke="${famColor(b.family)}" stroke-width="${lineSet.has(b.id) ? 3 : 2}" opacity="${lineSet.has(b.id) ? .9 : .35}"/>`;
@@ -360,8 +360,9 @@ function showBot(id) {
   SEL = id; const b = BY[id]; if (!b) return;
   const tags = [b.champion && `<span class="tag gold">champion</span>`, b.finalist && `<span class="tag">finalist</span>`,
     b.on_champion_line && !b.champion && `<span class="tag gold">ancestor</span>`, b.passes ? `<span class="tag">passes gates</span>` : `<span class="tag">fails gates</span>`].filter(Boolean).join("");
-  const born = b.how === "textbook" ? "Generation 0, textbook version" : b.how === "random" ? "Generation 0, random genes" :
-    `Generation ${b.gen}, by ${b.how} from ` + b.parents.map(p => `<button class="link" data-go="${p}">${p}</button>`).join(" × ");
+  const born = b.how === "textbook" ? `Generation ${GOFF}, textbook version` : b.how === "random" ? `Generation ${GOFF}, random genes` :
+    b.how === "checkpoint" ? `Generation ${GOFF}, carried over from the last run's checkpoint` :
+    `Generation ${b.gen + GOFF}, by ${b.how} from ` + b.parents.map(p => `<button class="link" data-go="${p}">${p}</button>`).join(" × ");
   const genes = b.genes ? Object.entries(b.genes).filter(([k]) => k !== "family").map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(Array.isArray(v) ? v.join(" ") : v)}</dd>`).join("") : "";
   const kids = REP.bots.filter(x => x.parents.includes(id)).slice(0, 30);
   $("#detail").innerHTML = `<h3 style="color:${famColor(b.family)}">${b.id}</h3>${tags}
@@ -369,21 +370,21 @@ function showBot(id) {
     <div>${born}</div>
     ${b.mutations && b.mutations.length ? `<div style="margin-top:6px;color:var(--dim)">Mutations at birth</div><ul>${b.mutations.map(m => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
     <dl>${mrow("Train", b.train || { trades: b.t.n, win_rate: b.t.wr, exp_r: b.t.er, pf: b.t.pf })}${b.validate ? mrow("Validate", b.validate) : ""}${b.holdout ? mrow("Holdout", b.holdout) : ""}
-      <dt>Fitness</dt><dd>${b.fitness.toFixed(3)}</dd><dt>Lived</dt><dd>G${b.gen}–G${b.alive_until}</dd><dt>Children</dt><dd>${b.children}</dd></dl>
+      <dt>Fitness</dt><dd>${b.fitness.toFixed(3)}</dd><dt>Lived</dt><dd>G${b.gen + GOFF}–G${b.alive_until + GOFF}</dd><dt>Children</dt><dd>${b.children}</dd></dl>
     ${kids.length ? `<div style="color:var(--dim)">Children</div><div>${kids.map(k => `<button class="link" data-go="${k.id}">${k.id}</button>`).join(" ")}</div>` : `<div class="note">Dead end: no children.</div>`}
     ${genes ? `<div style="margin-top:8px;color:var(--dim)">Genes</div><dl>${genes}</dl>` : ""}`;
   treeView();
 }
 
 function render(rep) {
-  REP = rep; BY = Object.fromEntries(rep.bots.map(b => [b.id, b]));
+  REP = rep; BY = Object.fromEntries(rep.bots.map(b => [b.id, b])); GOFF = rep.meta.gen_offset || 0;
   if (rep.meta.account) { ACCT = rep.meta.account.start; RISK = rep.meta.account.risk; }
   $("#acct-tag").textContent = ACCT >= 1000 ? "$" + Math.round(ACCT / 1000) + "K" : money(ACCT);
   $("#a-acct").textContent = money(ACCT); $("#a-risk").textContent = money(RISK);
   for (const f of rep.finalists) BY[f.id] = Object.assign(BY[f.id] || {}, f);
   BY[rep.champion.id] = Object.assign(BY[rep.champion.id] || {}, rep.champion);
   const m = rep.meta, d = m.days, c = rep.champion, goal = m.options.target_win_rate, v = rep.verdict;
-  $("#meta").textContent = `${m.source} ${m.interval}-min bars · ${m.symbols.map(s => s.replace("=F", "")).join(" ")} · ${m.sessions} sessions ${m.first_day} → ${m.last_day} · ${rep.bots.length} bots, ${rep.generations.length - 1} generations · ${money(ACCT)} account, ${money(RISK)} risk a trade · run ${rep.created.slice(0, 16).replace("T", " ")} UTC`;
+  $("#meta").textContent = `${m.source} ${m.interval}-min bars · ${m.symbols.map(s => s.replace("=F", "")).join(" ")} · ${m.sessions} sessions ${m.first_day} → ${m.last_day} · ${rep.bots.length} bots, ${GOFF ? `generations ${GOFF}–${GOFF + rep.generations.length - 1} (continued from checkpoint)` : rep.generations.length - 1 + " generations"} · ${money(ACCT)} account, ${money(RISK)} risk a trade · run ${rep.created.slice(0, 16).replace("T", " ")} UTC`;
   $("#headline").textContent = v.headline; $("#headline").className = "headline " + (v.reached ? "yes" : "no");
   const sk = k => c.skipped && c.skipped[k] ? Object.values(c.skipped[k]).reduce((a, b) => a + b, 0) : (c.skipped ? 0 : null);
   $("#splits").innerHTML = splitCard("Train (bred on)", c.train, d.train, goal, false, sk("train")) + splitCard("Validate (picked on)", c.validate, d.validate, goal, false, sk("validate")) +
@@ -443,7 +444,7 @@ function arenaRounds(rep) {
     const pop = (g.population || []).map(id => BY[id]).filter(b => b && b.eq);
     const next = new Set(i + 1 < gens.length ? gens[i + 1].population || [] : rep.finalists.map(f => f.id));
     rounds.push({ kind: "gen", gen: g.gen, bots: pop, key: "eq", days: rep.meta.days.train, survive: next, stats: g,
-      phase: i === 0 ? "Genesis (textbook + random)" : "Breeding · selection", label: "Account balance · train days" });
+      phase: i === 0 ? (GOFF ? "Checkpoint · last run's bots return" : "Genesis (textbook + random)") : "Breeding · selection", label: "Account balance · train days" });
   });
   const fin = rep.finalists.map(f => BY[f.id]).filter(b => b && b.eq_val);
   if (fin.length) {
@@ -511,8 +512,8 @@ function pushTape(R, day) {
 }
 function arenaStats() {
   const R = A.rounds[A.gen]; if (!R) return;
-  const isGen = R.kind === "gen", total = REP.generations.length - 1;
-  $("#a-gen").innerHTML = isGen ? `GEN ${R.gen}<small>/${total}</small>` : `FINAL<small>/${R.kind === "val" ? "validate" : "holdout"}</small>`;
+  const isGen = R.kind === "gen", total = REP.generations.length - 1 + GOFF;
+  $("#a-gen").innerHTML = isGen ? `GEN ${R.gen + GOFF}<small>/${total}</small>` : `FINAL<small>/${R.kind === "val" ? "validate" : "holdout"}</small>`;
   $("#a-phase").textContent = A.stage === "select" && isGen ? (A.gen === A.rounds.length - 3 ? "Selection · finalists chosen" : "Selection · survivors vs eliminated") : R.phase;
   $("#a-label").textContent = R.label;
   $("#a-scrub").max = A.rounds.length - 1; $("#a-scrub").value = A.gen;

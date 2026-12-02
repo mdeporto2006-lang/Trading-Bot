@@ -147,3 +147,26 @@ def test_hall_of_fame_keeps_champions_and_retests_on_new_days(tmp_path):
     assert len(again) == 2 and again[1]["times_crowned"] == 2 and "now" not in again[0]
     rep["hall_of_fame"] = entries
     assert "Hall of fame" in markdown(rep)
+
+
+def test_checkpoint_continues_breeding_and_keeps_holdout_after_ancestors(tmp_path):
+    from tradebot.breeder import checkpoint
+    data = synthetic(["ES=F", "CL=F"], days=24)
+    opts = BreedOptions(population=16, generations=3, min_trades=5, finalists=5)
+    first = Breeder(data, opts)
+    first.evolve()
+    path = tmp_path / "ck.json"
+    ck = checkpoint.save(path, None, [(1, first)], "run1", 3)
+    assert ck["generations_total"] == 3 and len(ck["runs"][0]["population"]) == len(first.final_pop)
+    ck = checkpoint.load(path)
+    # pretend the ancestors trained one day into this run's holdout: that day must be dropped
+    hold = sorted(first.hold)
+    nxt = Breeder(data, opts, start=checkpoint.starts(ck, 0), gen_offset=ck["generations_total"],
+                  bred_through=hold[0].isoformat())
+    assert min(nxt.hold) > hold[0] and len(nxt.hold) == len(hold) - 1
+    nxt.evolve()
+    carried = [b for b in nxt.bots.values() if b["how"] == "checkpoint"]
+    assert carried and all(b["id"].startswith("G3-") for b in carried)
+    assert {gm.key(b["genes"]) for b in carried} <= {gm.key(g) for g in ck["runs"][0]["population"]}
+    ck2 = checkpoint.save(path, ck, [(1, nxt)], "run2", 3)
+    assert ck2["generations_total"] == 6 and [h["from_gen"] for h in ck2["history"]] == [0, 3]
